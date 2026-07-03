@@ -1,0 +1,67 @@
+# Architecture
+
+## Simple Explanation
+
+Cognis has several parts that work together.
+
+The frontend lets the user ask questions. The backend coordinates the work. Search and scraping gather sources. Storage keeps useful information. Retrieval finds evidence. The AI model writes the answer.
+
+## Technical Explanation
+
+Cognis is planned as a local-first multi-service system.
+
+```mermaid
+flowchart LR
+  User["User"]
+  Frontend["Next.js frontend"]
+  Backend["Rust Axum API"]
+  Search["SearXNG"]
+  Scraper["Scraper"]
+  Postgres["PostgreSQL"]
+  ML["FastAPI ML service"]
+  Qdrant["Qdrant"]
+  Ollama["Ollama"]
+
+  User --> Frontend
+  Frontend --> Backend
+  Backend --> Search
+  Search --> Scraper
+  Scraper --> Postgres
+  Backend --> ML
+  ML --> Qdrant
+  Backend --> Qdrant
+  Backend --> Ollama
+  Ollama --> Backend
+  Backend --> Frontend
+```
+
+## Component Responsibilities
+
+- Frontend: user interface and streamed answer display.
+- Backend: request handling, orchestration, persistence coordination, and streaming.
+- ML service: embeddings and model-support workflows.
+- PostgreSQL: durable relational data.
+- Qdrant: vector similarity search.
+- SearXNG: self-hosted web search.
+- Ollama: local model inference.
+- Docker: local service orchestration.
+
+## Request Flow
+
+Simple: the user asks a question, Cognis finds sources, reads them, retrieves evidence, and writes an answer with citations.
+
+Technical:
+
+1. The frontend sends a research question to the backend.
+2. The backend queries search providers.
+3. The system scrapes useful pages.
+4. Extracted source content is stored.
+5. The ML service creates embeddings.
+6. Qdrant stores searchable vectors.
+7. The backend retrieves relevant evidence.
+8. The model writes an answer using the evidence.
+9. The backend streams the answer and citations to the frontend.
+
+## Current Implementation Status
+
+This document describes the intended architecture. No runtime services have been implemented yet.

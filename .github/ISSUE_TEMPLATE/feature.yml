@@ -1,0 +1,45 @@
+name: Feature
+description: Plan a small, reviewable Cognis feature or project task.
+title: "Issue: "
+labels: ["feature"]
+body:
+  - type: textarea
+    id: product-reason
+    attributes:
+      label: Product reason
+      description: Why should this exist for the user?
+      placeholder: "This helps the user..."
+    validations:
+      required: true
+  - type: textarea
+    id: simple-explanation
+    attributes:
+      label: Simple explanation
+      description: Explain the feature in beginner-friendly language.
+      placeholder: "In simple terms..."
+    validations:
+      required: true
+  - type: textarea
+    id: technical-explanation
+    attributes:
+      label: Technical explanation
+      description: Explain the technical design at a high level.
+      placeholder: "Technically, this will..."
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope
+      description: List what is included and excluded.
+      placeholder: "Included: ... Excluded: ..."
+    validations:
+      required: true
+  - type: textarea
+    id: testing
+    attributes:
+      label: Testing plan
+      description: What should be tested before this issue is complete?
+      placeholder: "We should verify..."
+    validations:
+      required: true

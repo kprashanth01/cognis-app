@@ -1,0 +1,49 @@
+# Roadmap
+
+## Phase 1: Project Foundation
+
+- Create project documentation.
+- Define engineering workflow.
+- Record initial architecture.
+
+## Phase 2: Minimal Backend
+
+- Introduce Rust and Axum.
+- Build a health endpoint.
+- Add backend testing.
+
+## Phase 3: Minimal Frontend
+
+- Introduce Next.js.
+- Build a simple question input.
+- Connect the frontend to the backend.
+
+## Phase 4: Local Search
+
+- Introduce SearXNG.
+- Search the web from the backend.
+- Store search result metadata.
+
+## Phase 5: Source Extraction
+
+- Fetch pages.
+- Extract readable content.
+- Store source text.
+
+## Phase 6: Retrieval
+
+- Introduce embeddings.
+- Introduce Qdrant.
+- Retrieve relevant source chunks.
+
+## Phase 7: Answer Generation
+
+- Introduce Ollama.
+- Generate answers from retrieved evidence.
+- Stream answers to the frontend.
+
+## Phase 8: Deep Research
+
+- Add planning.
+- Add multi-step research workflows.
+- Assemble Markdown reports with verification.
