@@ -64,4 +64,17 @@ Technical:
 
 ## Current Implementation Status
 
-This document describes the intended architecture. No runtime services have been implemented yet.
+The backend foundation has been started with a Rust Axum service.
+
+Implemented:
+
+- `GET /health` returns `{ "status": "ok" }`.
+
+Not implemented yet:
+
+- frontend
+- search
+- scraping
+- database storage
+- vector retrieval
+- AI answer generation

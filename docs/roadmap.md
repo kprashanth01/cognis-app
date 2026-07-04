@@ -8,9 +8,9 @@
 
 ## Phase 2: Minimal Backend
 
-- Introduce Rust and Axum.
-- Build a health endpoint.
-- Add backend testing.
+- Introduce Rust and Axum. Done.
+- Build a health endpoint. Done.
+- Add backend testing. Done.
 
 ## Phase 3: Minimal Frontend
 

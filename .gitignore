@@ -1,3 +1,6 @@
 # Local learning notes and scratch planning.
 notes/
 
+# Rust build output.
+target/
+backend/target/
