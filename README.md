@@ -41,11 +41,37 @@ The workflow is:
 
 ## Current Status
 
-Issue 001 creates the project foundation documentation.
+The project foundation documentation exists.
 
-No application code has been implemented yet.
+The backend foundation exists with a single health endpoint.
 
 Learning notes can live in `notes/`, which is ignored by Git.
+
+## Backend
+
+Run the backend:
+
+```powershell
+cargo run --manifest-path backend/Cargo.toml
+```
+
+Check the health endpoint:
+
+```powershell
+curl http://127.0.0.1:4000/health
+```
+
+Expected response:
+
+```json
+{ "status": "ok" }
+```
+
+Run backend tests:
+
+```powershell
+cargo test --manifest-path backend/Cargo.toml
+```
 
 ## Learning Goal
 
