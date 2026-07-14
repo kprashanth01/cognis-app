@@ -45,6 +45,8 @@ The project foundation documentation exists.
 
 The backend foundation exists with a single health endpoint.
 
+The frontend foundation exists with a research question input.
+
 Learning notes can live in `notes/`, which is ignored by Git.
 
 ## Backend
@@ -71,6 +73,36 @@ Run backend tests:
 
 ```powershell
 cargo test --manifest-path backend/Cargo.toml
+```
+
+## Frontend
+
+Install frontend dependencies:
+
+```powershell
+cd frontend
+npm install
+```
+
+Run the frontend:
+
+```powershell
+cd frontend
+npm run dev
+```
+
+Open:
+
+```text
+http://localhost:3000
+```
+
+Run frontend checks:
+
+```powershell
+cd frontend
+npm run typecheck
+npm run build
 ```
 
 ## Learning Goal
