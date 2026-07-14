@@ -77,23 +77,61 @@ h1 {
   letter-spacing: 0;
 }
 
-.status-pill {
-  flex: 0 0 auto;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  background: var(--panel);
-  color: var(--muted);
-  padding: 8px 12px;
-  font-size: 0.9rem;
-  white-space: nowrap;
-}
-
 .question-panel {
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--panel);
   box-shadow: 0 20px 60px rgba(22, 32, 51, 0.08);
   padding: 20px;
+}
+
+.backend-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+  border: 1px solid var(--border);
+  border-left-width: 4px;
+  border-radius: 8px;
+  background: var(--panel);
+  padding: 14px 16px;
+}
+
+.backend-status-label,
+.backend-status-title {
+  margin: 0;
+}
+
+.backend-status-label {
+  color: var(--muted);
+  font-size: 0.82rem;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.backend-status-title {
+  margin-top: 4px;
+  font-size: 1rem;
+  font-weight: 800;
+}
+
+.backend-status span {
+  color: var(--muted);
+  font-size: 0.92rem;
+  white-space: nowrap;
+}
+
+.backend-status-checking {
+  border-left-color: #2563eb;
+}
+
+.backend-status-connected {
+  border-left-color: var(--accent);
+}
+
+.backend-status-unavailable {
+  border-left-color: #dc2626;
 }
 
 .question-panel label {
@@ -196,12 +234,13 @@ h1 {
     align-items: stretch;
   }
 
-  .status-pill {
-    width: fit-content;
-  }
-
   .form-footer button {
     width: 100%;
+  }
+
+  .backend-status {
+    flex-direction: column;
+    align-items: flex-start;
   }
 
   .example-list {

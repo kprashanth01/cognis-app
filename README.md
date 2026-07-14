@@ -47,6 +47,8 @@ The backend foundation exists with a single health endpoint.
 
 The frontend foundation exists with a research question input.
 
+The frontend can show whether the backend health endpoint is reachable.
+
 Learning notes can live in `notes/`, which is ignored by Git.
 
 ## Backend
@@ -91,6 +93,18 @@ cd frontend
 npm run dev
 ```
 
+Optional frontend configuration:
+
+```powershell
+copy .env.example .env.local
+```
+
+The default backend URL is:
+
+```text
+http://127.0.0.1:4000
+```
+
 Open:
 
 ```text
@@ -104,6 +118,29 @@ cd frontend
 npm run typecheck
 npm run build
 ```
+
+## Run Both Services
+
+Terminal 1:
+
+```powershell
+cargo run --manifest-path backend/Cargo.toml
+```
+
+Terminal 2:
+
+```powershell
+cd frontend
+npm run dev
+```
+
+Then open:
+
+```text
+http://localhost:3000
+```
+
+The frontend should show `Backend connected` when the backend is running.
 
 ## Learning Goal
 
