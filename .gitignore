@@ -4,3 +4,9 @@ notes/
 # Rust build output.
 target/
 backend/target/
+
+# JavaScript dependencies and Next.js build output.
+node_modules/
+frontend/node_modules/
+frontend/.next/
+frontend/*.tsbuildinfo

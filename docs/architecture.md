@@ -66,13 +66,16 @@ Technical:
 
 The backend foundation has been started with a Rust Axum service.
 
+The frontend foundation has been started with a Next.js app.
+
 Implemented:
 
 - `GET /health` returns `{ "status": "ok" }`.
+- the frontend renders a research question input.
 
 Not implemented yet:
 
-- frontend
+- frontend-to-backend API calls
 - search
 - scraping
 - database storage

@@ -14,8 +14,8 @@
 
 ## Phase 3: Minimal Frontend
 
-- Introduce Next.js.
-- Build a simple question input.
+- Introduce Next.js. Done.
+- Build a simple question input. Done.
 - Connect the frontend to the backend.
 
 ## Phase 4: Local Search
