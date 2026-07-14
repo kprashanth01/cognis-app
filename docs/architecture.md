@@ -72,10 +72,11 @@ Implemented:
 
 - `GET /health` returns `{ "status": "ok" }`.
 - the frontend renders a research question input.
+- the frontend shows whether the backend health endpoint is reachable.
 
 Not implemented yet:
 
-- frontend-to-backend API calls
+- research question submission
 - search
 - scraping
 - database storage

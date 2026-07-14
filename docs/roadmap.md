@@ -16,7 +16,7 @@
 
 - Introduce Next.js. Done.
 - Build a simple question input. Done.
-- Connect the frontend to the backend.
+- Connect the frontend to the backend. Done.
 
 ## Phase 4: Local Search
 

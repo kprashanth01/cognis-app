@@ -1,6 +1,7 @@
 "use client";
 
 import { FormEvent, useMemo, useState } from "react";
+import { BackendStatusCard } from "./components/backend-status";
 
 const exampleQuestions = [
   "What are the tradeoffs of local-first AI research tools?",
@@ -26,10 +27,9 @@ export default function Home() {
             <p className="eyebrow">Cognis research workspace</p>
             <h1 id="page-title">Ask a research question</h1>
           </div>
-          <div className="status-pill" aria-label="Frontend status">
-            Frontend foundation
-          </div>
         </div>
+
+        <BackendStatusCard />
 
         <form className="question-panel" onSubmit={handleSubmit}>
           <label htmlFor="research-question">Question</label>
