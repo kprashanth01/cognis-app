@@ -1,4 +1,4 @@
-use std::{env, sync::Arc, time::Duration};
+use std::{collections::HashMap, env, sync::Arc, time::Duration};
 
 use async_trait::async_trait;
 use axum::{
@@ -134,6 +134,28 @@ pub enum VectorStoreOutcome {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub struct VectorSearchHit {
+    pub collection_name: String,
+    pub point_id: String,
+    pub score: f32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum VectorRetrievalOutcome {
+    Retrieved { hits: Vec<VectorSearchHit> },
+    Failed { error_message: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct RetrievedChunk {
+    pub title: String,
+    pub url: String,
+    pub chunk_index: i32,
+    pub content: String,
+    pub score: f32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub enum EmbeddingOutcome {
     Generated {
         model: String,
@@ -204,6 +226,12 @@ pub trait EmbeddingGenerator: Send + Sync {
 #[async_trait]
 pub trait VectorStore: Send + Sync {
     async fn store(&self, embedding: &StoredChunkEmbedding) -> VectorStoreOutcome;
+
+    async fn retrieve(
+        &self,
+        query_embedding: &StoredChunkEmbedding,
+        limit: usize,
+    ) -> VectorRetrievalOutcome;
 }
 
 #[async_trait]
@@ -217,6 +245,11 @@ pub trait ResearchRepository: Send + Sync {
         embeddings: &[StoredChunkEmbedding],
         vectors: &[StoredVectorRecord],
     ) -> Result<(), RepositoryError>;
+
+    async fn find_retrieved_chunks(
+        &self,
+        hits: &[VectorSearchHit],
+    ) -> Result<Vec<RetrievedChunk>, RepositoryError>;
 }
 
 #[derive(Clone)]
@@ -234,6 +267,8 @@ struct ResearchResponse {
     question: String,
     message: &'static str,
     results: Vec<SearchResult>,
+    retrieval_status: &'static str,
+    retrieved_chunks: Vec<RetrievedChunk>,
 }
 
 #[derive(Serialize)]
@@ -385,12 +420,55 @@ async fn research(
             )
         })?;
 
+    let (retrieval_status, retrieved_chunks) = retrieve_chunks_for_question(&state, question).await;
+
     Ok(Json(ResearchResponse {
         status: "searched",
         question: question.to_owned(),
         message: "Search completed.",
         results,
+        retrieval_status,
+        retrieved_chunks,
     }))
+}
+
+async fn retrieve_chunks_for_question(
+    state: &AppState,
+    question: &str,
+) -> (&'static str, Vec<RetrievedChunk>) {
+    let query_chunk = StoredSourceChunk {
+        result_rank: 0,
+        chunk_index: 0,
+        content: question.to_owned(),
+        character_count: question.chars().count() as i32,
+    };
+
+    let query_embedding = match state.embedding_generator.embed(&query_chunk).await {
+        EmbeddingOutcome::Generated { model, vector } => StoredChunkEmbedding {
+            result_rank: query_chunk.result_rank,
+            chunk_index: query_chunk.chunk_index,
+            model,
+            dimensions: vector.len() as i32,
+            vector,
+            status: EmbeddingStatus::Generated,
+            error_message: None,
+        },
+        EmbeddingOutcome::Failed { .. } => return ("failed", Vec::new()),
+    };
+
+    let hits = match state.vector_store.retrieve(&query_embedding, 5).await {
+        VectorRetrievalOutcome::Retrieved { hits } => hits,
+        VectorRetrievalOutcome::Failed { .. } => return ("failed", Vec::new()),
+    };
+
+    if hits.is_empty() {
+        return ("retrieved", Vec::new());
+    }
+
+    match state.research_repository.find_retrieved_chunks(&hits).await {
+        Ok(chunks) => ("retrieved", chunks),
+        Err(_) => ("failed", Vec::new()),
+    }
 }
 
 fn embedding_from_outcome(
@@ -731,6 +809,13 @@ impl ResearchRepository for NoopResearchRepository {
     ) -> Result<(), RepositoryError> {
         Ok(())
     }
+
+    async fn find_retrieved_chunks(
+        &self,
+        _hits: &[VectorSearchHit],
+    ) -> Result<Vec<RetrievedChunk>, RepositoryError> {
+        Ok(Vec::new())
+    }
 }
 
 struct NoopSourceFetcher;
@@ -786,6 +871,14 @@ impl VectorStore for NoopVectorStore {
             collection_name: "cognis_chunks".to_owned(),
             point_id: vector_point_id(embedding),
         }
+    }
+
+    async fn retrieve(
+        &self,
+        _query_embedding: &StoredChunkEmbedding,
+        _limit: usize,
+    ) -> VectorRetrievalOutcome {
+        VectorRetrievalOutcome::Retrieved { hits: Vec::new() }
     }
 }
 
@@ -902,6 +995,71 @@ impl VectorStore for QdrantVectorStore {
             },
         }
     }
+
+    async fn retrieve(
+        &self,
+        query_embedding: &StoredChunkEmbedding,
+        limit: usize,
+    ) -> VectorRetrievalOutcome {
+        let url = match reqwest::Url::parse(&self.base_url).and_then(|base_url| {
+            base_url.join(&format!(
+                "/collections/{}/points/query",
+                self.collection_name
+            ))
+        }) {
+            Ok(url) => url,
+            Err(error) => {
+                return VectorRetrievalOutcome::Failed {
+                    error_message: error.to_string(),
+                };
+            }
+        };
+
+        let response = self
+            .client
+            .post(url)
+            .json(&QdrantQueryPointsRequest {
+                query: query_embedding.vector.clone(),
+                limit,
+                with_payload: false,
+                with_vector: false,
+            })
+            .send()
+            .await;
+
+        let response = match response {
+            Ok(response) => response,
+            Err(error) => {
+                return VectorRetrievalOutcome::Failed {
+                    error_message: error.to_string(),
+                };
+            }
+        };
+
+        if !response.status().is_success() {
+            return VectorRetrievalOutcome::Failed {
+                error_message: format!("Qdrant point query failed: {}", response.status()),
+            };
+        }
+
+        match response.json::<QdrantQueryPointsResponse>().await {
+            Ok(body) => VectorRetrievalOutcome::Retrieved {
+                hits: body
+                    .result
+                    .points
+                    .into_iter()
+                    .map(|point| VectorSearchHit {
+                        collection_name: self.collection_name.clone(),
+                        point_id: qdrant_point_id_value_to_string(point.id),
+                        score: point.score,
+                    })
+                    .collect(),
+            },
+            Err(error) => VectorRetrievalOutcome::Failed {
+                error_message: error.to_string(),
+            },
+        }
+    }
 }
 
 fn qdrant_point_id(embedding: &StoredChunkEmbedding) -> String {
@@ -938,6 +1096,44 @@ struct QdrantVectorConfig {
 #[derive(Serialize)]
 struct QdrantUpsertPointsRequest {
     points: Vec<QdrantPoint>,
+}
+
+#[derive(Serialize)]
+struct QdrantQueryPointsRequest {
+    query: Vec<f32>,
+    limit: usize,
+    with_payload: bool,
+    with_vector: bool,
+}
+
+#[derive(Deserialize)]
+struct QdrantQueryPointsResponse {
+    result: QdrantQueryResult,
+}
+
+#[derive(Deserialize)]
+struct QdrantQueryResult {
+    points: Vec<QdrantScoredPoint>,
+}
+
+#[derive(Deserialize)]
+struct QdrantScoredPoint {
+    id: QdrantPointId,
+    score: f32,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum QdrantPointId {
+    String(String),
+    Number(u64),
+}
+
+fn qdrant_point_id_value_to_string(value: QdrantPointId) -> String {
+    match value {
+        QdrantPointId::String(value) => value,
+        QdrantPointId::Number(value) => value.to_string(),
+    }
 }
 
 #[derive(Serialize)]
@@ -1078,6 +1274,92 @@ impl ResearchRepository for PostgresResearchRepository {
 
         Ok(())
     }
+
+    async fn find_retrieved_chunks(
+        &self,
+        hits: &[VectorSearchHit],
+    ) -> Result<Vec<RetrievedChunk>, RepositoryError> {
+        if hits.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let point_ids = hits
+            .iter()
+            .map(|hit| hit.point_id.clone())
+            .collect::<Vec<_>>();
+        let collection_names = hits
+            .iter()
+            .map(|hit| hit.collection_name.clone())
+            .collect::<Vec<_>>();
+
+        let rows = sqlx::query_as::<_, RetrievedChunkRow>(
+            "SELECT DISTINCT ON (vector_storage_records.collection_name, vector_storage_records.point_id) \
+            vector_storage_records.collection_name, \
+            vector_storage_records.point_id, \
+            source_contents.title, \
+            source_contents.url, \
+            source_chunks.chunk_index, \
+            source_chunks.content \
+            FROM vector_storage_records \
+            JOIN chunk_embeddings ON chunk_embeddings.id = vector_storage_records.chunk_embedding_id \
+            JOIN source_chunks ON source_chunks.id = chunk_embeddings.source_chunk_id \
+            JOIN source_contents ON source_contents.id = source_chunks.source_content_id \
+            WHERE vector_storage_records.storage_status = 'stored' \
+            AND vector_storage_records.point_id = ANY($1) \
+            AND vector_storage_records.collection_name = ANY($2) \
+            ORDER BY vector_storage_records.collection_name, vector_storage_records.point_id, vector_storage_records.created_at DESC",
+        )
+        .bind(&point_ids)
+        .bind(&collection_names)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|_| RepositoryError)?;
+
+        let hit_lookup = hits
+            .iter()
+            .enumerate()
+            .map(|(index, hit)| {
+                (
+                    (hit.collection_name.clone(), hit.point_id.clone()),
+                    (index, hit.score),
+                )
+            })
+            .collect::<HashMap<_, _>>();
+
+        let mut chunks = rows
+            .into_iter()
+            .filter_map(|row| {
+                let (order, score) = hit_lookup
+                    .get(&(row.collection_name, row.point_id))
+                    .copied()?;
+
+                Some((
+                    order,
+                    RetrievedChunk {
+                        title: row.title,
+                        url: row.url,
+                        chunk_index: row.chunk_index,
+                        content: row.content,
+                        score,
+                    },
+                ))
+            })
+            .collect::<Vec<_>>();
+
+        chunks.sort_by_key(|(order, _)| *order);
+
+        Ok(chunks.into_iter().map(|(_, chunk)| chunk).collect())
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct RetrievedChunkRow {
+    collection_name: String,
+    point_id: String,
+    title: String,
+    url: String,
+    chunk_index: i32,
+    content: String,
 }
 
 fn local_frontend_cors() -> CorsLayer {

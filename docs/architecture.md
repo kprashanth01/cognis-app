@@ -82,6 +82,7 @@ Implemented:
 
 - `GET /health` returns `{ "status": "ok" }`.
 - `POST /research` accepts a research question and returns search results.
+- `POST /research` also returns retrieved chunks when vector retrieval finds matches.
 - the frontend renders a research question input.
 - the frontend shows whether the backend health endpoint is reachable.
 - the frontend can submit a research question to `POST /research`.
@@ -91,9 +92,10 @@ Implemented:
 - the backend can split extracted source text into ordered chunks.
 - the backend can generate and store deterministic development embeddings for source chunks.
 - the backend can store generated chunk vectors in local Qdrant.
+- the backend can retrieve relevant chunks from local Qdrant.
 - the frontend can display returned search result titles, URLs, and snippets.
+- the frontend can display retrieved chunk excerpts.
 
 Not implemented yet:
 
-- vector retrieval
 - AI answer generation

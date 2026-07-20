@@ -120,11 +120,21 @@ Expected response:
   "status": "searched",
   "question": "What is local-first AI?",
   "message": "Search completed.",
+  "retrieval_status": "retrieved",
   "results": [
     {
       "title": "Example result",
       "url": "https://example.com",
       "snippet": "Example search result snippet."
+    }
+  ],
+  "retrieved_chunks": [
+    {
+      "title": "Example result",
+      "url": "https://example.com",
+      "chunk_index": 0,
+      "content": "Example retrieved source chunk.",
+      "score": 0.83
     }
   ]
 }
@@ -207,9 +217,9 @@ http://localhost:3000
 
 The frontend should show `Backend connected` when the backend is running.
 
-Type a question and submit it. The frontend should show basic search results.
+Type a question and submit it. The frontend should show search results and relevant chunks when retrieval finds matches.
 
-The backend should also store pipeline records in PostgreSQL and generated vectors in Qdrant.
+The backend should also store pipeline records in PostgreSQL, store generated vectors in Qdrant, and retrieve relevant chunks from Qdrant.
 
 ## Learning Goal
 

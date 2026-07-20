@@ -4,9 +4,10 @@ use axum::{
 };
 use cognis_backend::{
     EmbeddingGenerator, EmbeddingOutcome, EmbeddingStatus, RepositoryError, ResearchRepository,
-    SearchError, SearchProvider, SearchResult, SourceFetchOutcome, SourceFetcher, SourceStatus,
-    StoredChunkEmbedding, StoredSearchResult, StoredSourceChunk, StoredSourceContent,
-    StoredVectorRecord, VectorStore, VectorStoreOutcome, VectorStoreStatus,
+    RetrievedChunk, SearchError, SearchProvider, SearchResult, SourceFetchOutcome, SourceFetcher,
+    SourceStatus, StoredChunkEmbedding, StoredSearchResult, StoredSourceChunk, StoredSourceContent,
+    StoredVectorRecord, VectorRetrievalOutcome, VectorSearchHit, VectorStore, VectorStoreOutcome,
+    VectorStoreStatus,
 };
 use serde_json::json;
 use std::{
@@ -55,6 +56,7 @@ async fn research_endpoint_returns_search_results_for_non_empty_question() {
             "status": "searched",
             "question": "What is local-first AI?",
             "message": "Search completed.",
+            "retrieval_status": "retrieved",
             "results": [
                 {
                     "title": "Local-first software",
@@ -66,7 +68,8 @@ async fn research_endpoint_returns_search_results_for_non_empty_question() {
                     "url": "https://example.com/ai-research",
                     "snippet": "Research systems gather evidence before answering."
                 }
-            ]
+            ],
+            "retrieved_chunks": []
         })
     );
 }
@@ -181,6 +184,7 @@ async fn research_endpoint_stores_question_and_search_result_metadata() {
         FakeResearchRepository {
             recorded: Arc::clone(&recorded),
             result: Ok(()),
+            retrieved_chunks: Ok(Vec::new()),
         },
         FakeSourceFetcher::new(HashMap::from([
             (
@@ -214,22 +218,25 @@ async fn research_endpoint_stores_question_and_search_result_metadata() {
                 },
             ),
         ])),
-        FakeVectorStore::new(HashMap::from([
-            (
-                (1, 0),
-                VectorStoreOutcome::Stored {
-                    collection_name: "cognis_chunks".to_owned(),
-                    point_id: "1-0".to_owned(),
-                },
-            ),
-            (
-                (2, 0),
-                VectorStoreOutcome::Stored {
-                    collection_name: "cognis_chunks".to_owned(),
-                    point_id: "2-0".to_owned(),
-                },
-            ),
-        ])),
+        FakeVectorStore::new(
+            HashMap::from([
+                (
+                    (1, 0),
+                    VectorStoreOutcome::Stored {
+                        collection_name: "cognis_chunks".to_owned(),
+                        point_id: "1-0".to_owned(),
+                    },
+                ),
+                (
+                    (2, 0),
+                    VectorStoreOutcome::Stored {
+                        collection_name: "cognis_chunks".to_owned(),
+                        point_id: "2-0".to_owned(),
+                    },
+                ),
+            ]),
+            VectorRetrievalOutcome::Retrieved { hits: Vec::new() },
+        ),
     )
     .oneshot(
         Request::builder()
@@ -352,6 +359,7 @@ async fn research_endpoint_records_source_fetch_failures_without_failing_request
         FakeResearchRepository {
             recorded: Arc::clone(&recorded),
             result: Ok(()),
+            retrieved_chunks: Ok(Vec::new()),
         },
         FakeSourceFetcher::new(HashMap::from([(
             "https://example.com/unavailable".to_owned(),
@@ -360,7 +368,10 @@ async fn research_endpoint_records_source_fetch_failures_without_failing_request
             },
         )])),
         FakeEmbeddingGenerator::new(HashMap::new()),
-        FakeVectorStore::new(HashMap::new()),
+        FakeVectorStore::new(
+            HashMap::new(),
+            VectorRetrievalOutcome::Retrieved { hits: Vec::new() },
+        ),
     )
     .oneshot(
         Request::builder()
@@ -432,6 +443,7 @@ async fn research_endpoint_records_embedding_failures_without_failing_request() 
         FakeResearchRepository {
             recorded: Arc::clone(&recorded),
             result: Ok(()),
+            retrieved_chunks: Ok(Vec::new()),
         },
         FakeSourceFetcher::new(HashMap::from([(
             "https://example.com/chunked".to_owned(),
@@ -447,7 +459,10 @@ async fn research_endpoint_records_embedding_failures_without_failing_request() 
                 error_message: "Embedding service unavailable.".to_owned(),
             },
         )])),
-        FakeVectorStore::new(HashMap::new()),
+        FakeVectorStore::new(
+            HashMap::new(),
+            VectorRetrievalOutcome::Retrieved { hits: Vec::new() },
+        ),
     )
     .oneshot(
         Request::builder()
@@ -504,6 +519,7 @@ async fn research_endpoint_records_vector_storage_failures_without_failing_reque
         FakeResearchRepository {
             recorded: Arc::clone(&recorded),
             result: Ok(()),
+            retrieved_chunks: Ok(Vec::new()),
         },
         FakeSourceFetcher::new(HashMap::from([(
             "https://example.com/vector".to_owned(),
@@ -519,14 +535,17 @@ async fn research_endpoint_records_vector_storage_failures_without_failing_reque
                 vector: vec![0.1, 0.2, 0.3],
             },
         )])),
-        FakeVectorStore::new(HashMap::from([(
-            (1, 0),
-            VectorStoreOutcome::Failed {
-                collection_name: "cognis_chunks".to_owned(),
-                point_id: "1-0".to_owned(),
-                error_message: "Qdrant unavailable.".to_owned(),
-            },
-        )])),
+        FakeVectorStore::new(
+            HashMap::from([(
+                (1, 0),
+                VectorStoreOutcome::Failed {
+                    collection_name: "cognis_chunks".to_owned(),
+                    point_id: "1-0".to_owned(),
+                    error_message: "Qdrant unavailable.".to_owned(),
+                },
+            )]),
+            VectorRetrievalOutcome::Retrieved { hits: Vec::new() },
+        ),
     )
     .oneshot(
         Request::builder()
@@ -559,6 +578,178 @@ async fn research_endpoint_records_vector_storage_failures_without_failing_reque
     );
 }
 
+#[tokio::test]
+async fn research_endpoint_returns_retrieved_chunks_from_vector_search() {
+    let recorded = Arc::new(Mutex::new(None));
+
+    let response = cognis_backend::app_with_dependencies(
+        FakeSearchProvider {
+            result: Ok(vec![SearchResult {
+                title: "Retrieval source".to_owned(),
+                url: "https://example.com/retrieval".to_owned(),
+                snippet: "A source that can be retrieved.".to_owned(),
+            }]),
+        },
+        FakeResearchRepository {
+            recorded: Arc::clone(&recorded),
+            result: Ok(()),
+            retrieved_chunks: Ok(vec![RetrievedChunk {
+                title: "Retrieval source".to_owned(),
+                url: "https://example.com/retrieval".to_owned(),
+                chunk_index: 0,
+                content: "Useful evidence for retrieval.".to_owned(),
+                score: 0.91,
+            }]),
+        },
+        FakeSourceFetcher::new(HashMap::from([(
+            "https://example.com/retrieval".to_owned(),
+            SourceFetchOutcome::Fetched {
+                title: "Retrieval source".to_owned(),
+                content: "Useful evidence for retrieval.".to_owned(),
+            },
+        )])),
+        FakeEmbeddingGenerator::new(HashMap::from([
+            (
+                "Useful evidence for retrieval.".to_owned(),
+                EmbeddingOutcome::Generated {
+                    model: "fake-embedding-model".to_owned(),
+                    vector: vec![0.1, 0.2, 0.3],
+                },
+            ),
+            (
+                "How does retrieval work?".to_owned(),
+                EmbeddingOutcome::Generated {
+                    model: "fake-embedding-model".to_owned(),
+                    vector: vec![0.4, 0.5, 0.6],
+                },
+            ),
+        ])),
+        FakeVectorStore::new(
+            HashMap::from([(
+                (1, 0),
+                VectorStoreOutcome::Stored {
+                    collection_name: "cognis_chunks".to_owned(),
+                    point_id: "1-0".to_owned(),
+                },
+            )]),
+            VectorRetrievalOutcome::Retrieved {
+                hits: vec![VectorSearchHit {
+                    collection_name: "cognis_chunks".to_owned(),
+                    point_id: "1-0".to_owned(),
+                    score: 0.91,
+                }],
+            },
+        ),
+    )
+    .oneshot(
+        Request::builder()
+            .method("POST")
+            .uri("/research")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                json!({ "question": "How does retrieval work?" }).to_string(),
+            ))
+            .unwrap(),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let body = to_bytes(response.into_body(), 4096).await.unwrap();
+    let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+
+    assert_eq!(body["retrieval_status"], json!("retrieved"));
+    assert_eq!(
+        body["retrieved_chunks"],
+        json!([
+            {
+                "title": "Retrieval source",
+                "url": "https://example.com/retrieval",
+                "chunk_index": 0,
+                "content": "Useful evidence for retrieval.",
+                "score": 0.91
+            }
+        ])
+    );
+}
+
+#[tokio::test]
+async fn research_endpoint_keeps_search_response_when_vector_retrieval_fails() {
+    let recorded = Arc::new(Mutex::new(None));
+
+    let response = cognis_backend::app_with_dependencies(
+        FakeSearchProvider {
+            result: Ok(vec![SearchResult {
+                title: "Vector source".to_owned(),
+                url: "https://example.com/vector".to_owned(),
+                snippet: "A source that can be vectorized.".to_owned(),
+            }]),
+        },
+        FakeResearchRepository {
+            recorded: Arc::clone(&recorded),
+            result: Ok(()),
+            retrieved_chunks: Ok(Vec::new()),
+        },
+        FakeSourceFetcher::new(HashMap::from([(
+            "https://example.com/vector".to_owned(),
+            SourceFetchOutcome::Fetched {
+                title: "Vector source".to_owned(),
+                content: "This chunk should reach Qdrant.".to_owned(),
+            },
+        )])),
+        FakeEmbeddingGenerator::new(HashMap::from([
+            (
+                "This chunk should reach Qdrant.".to_owned(),
+                EmbeddingOutcome::Generated {
+                    model: "fake-embedding-model".to_owned(),
+                    vector: vec![0.1, 0.2, 0.3],
+                },
+            ),
+            (
+                "What happens when vector retrieval fails?".to_owned(),
+                EmbeddingOutcome::Generated {
+                    model: "fake-embedding-model".to_owned(),
+                    vector: vec![0.4, 0.5, 0.6],
+                },
+            ),
+        ])),
+        FakeVectorStore::new(
+            HashMap::from([(
+                (1, 0),
+                VectorStoreOutcome::Stored {
+                    collection_name: "cognis_chunks".to_owned(),
+                    point_id: "1-0".to_owned(),
+                },
+            )]),
+            VectorRetrievalOutcome::Failed {
+                error_message: "Qdrant search unavailable.".to_owned(),
+            },
+        ),
+    )
+    .oneshot(
+        Request::builder()
+            .method("POST")
+            .uri("/research")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                json!({ "question": "What happens when vector retrieval fails?" }).to_string(),
+            ))
+            .unwrap(),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let body = to_bytes(response.into_body(), 4096).await.unwrap();
+    let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+
+    assert_eq!(body["retrieval_status"], json!("failed"));
+    assert_eq!(body["retrieved_chunks"], json!([]));
+    assert_eq!(body["results"][0]["title"], json!("Vector source"));
+}
+
 struct FakeSearchProvider {
     result: Result<Vec<SearchResult>, SearchError>,
 }
@@ -583,6 +774,7 @@ struct RecordedResearch {
 struct FakeResearchRepository {
     recorded: Arc<Mutex<Option<RecordedResearch>>>,
     result: Result<(), RepositoryError>,
+    retrieved_chunks: Result<Vec<RetrievedChunk>, RepositoryError>,
 }
 
 #[async_trait::async_trait]
@@ -606,6 +798,13 @@ impl ResearchRepository for FakeResearchRepository {
         });
 
         self.result.clone()
+    }
+
+    async fn find_retrieved_chunks(
+        &self,
+        _hits: &[VectorSearchHit],
+    ) -> Result<Vec<RetrievedChunk>, RepositoryError> {
+        self.retrieved_chunks.clone()
     }
 }
 
@@ -656,11 +855,18 @@ impl EmbeddingGenerator for FakeEmbeddingGenerator {
 
 struct FakeVectorStore {
     outcomes: HashMap<(i32, i32), VectorStoreOutcome>,
+    retrieval_outcome: VectorRetrievalOutcome,
 }
 
 impl FakeVectorStore {
-    fn new(outcomes: HashMap<(i32, i32), VectorStoreOutcome>) -> Self {
-        Self { outcomes }
+    fn new(
+        outcomes: HashMap<(i32, i32), VectorStoreOutcome>,
+        retrieval_outcome: VectorRetrievalOutcome,
+    ) -> Self {
+        Self {
+            outcomes,
+            retrieval_outcome,
+        }
     }
 }
 
@@ -675,5 +881,13 @@ impl VectorStore for FakeVectorStore {
                 point_id: format!("{}-{}", embedding.result_rank, embedding.chunk_index),
                 error_message: "No fake vector store outcome configured.".to_owned(),
             })
+    }
+
+    async fn retrieve(
+        &self,
+        _query_embedding: &StoredChunkEmbedding,
+        _limit: usize,
+    ) -> VectorRetrievalOutcome {
+        self.retrieval_outcome.clone()
     }
 }

@@ -15,13 +15,15 @@ test("submitResearchQuestion sends a trimmed question to the backend", async () 
           status: "searched",
           question: "What is local-first AI?",
           message: "Search completed.",
+          retrieval_status: "retrieved",
           results: [
             {
               title: "Local-first software",
               url: "https://example.com/local-first",
               snippet: "Local-first apps keep useful data close to the user."
             }
-          ]
+          ],
+          retrieved_chunks: []
         }),
         {
           status: 200,
@@ -37,13 +39,15 @@ test("submitResearchQuestion sends a trimmed question to the backend", async () 
       status: "searched",
       question: "What is local-first AI?",
       message: "Search completed.",
+      retrieval_status: "retrieved",
       results: [
         {
           title: "Local-first software",
           url: "https://example.com/local-first",
           snippet: "Local-first apps keep useful data close to the user."
         }
-      ]
+      ],
+      retrieved_chunks: []
     }
   });
   const request = calls[0];
