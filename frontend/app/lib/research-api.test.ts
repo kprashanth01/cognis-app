@@ -12,9 +12,16 @@ test("submitResearchQuestion sends a trimmed question to the backend", async () 
 
       return new Response(
         JSON.stringify({
-          status: "accepted",
+          status: "searched",
           question: "What is local-first AI?",
-          message: "Research pipeline is not implemented yet."
+          message: "Search completed.",
+          results: [
+            {
+              title: "Local-first software",
+              url: "https://example.com/local-first",
+              snippet: "Local-first apps keep useful data close to the user."
+            }
+          ]
         }),
         {
           status: 200,
@@ -27,9 +34,16 @@ test("submitResearchQuestion sends a trimmed question to the backend", async () 
   assert.deepEqual(result, {
     ok: true,
     data: {
-      status: "accepted",
+      status: "searched",
       question: "What is local-first AI?",
-      message: "Research pipeline is not implemented yet."
+      message: "Search completed.",
+      results: [
+        {
+          title: "Local-first software",
+          url: "https://example.com/local-first",
+          snippet: "Local-first apps keep useful data close to the user."
+        }
+      ]
     }
   });
   const request = calls[0];

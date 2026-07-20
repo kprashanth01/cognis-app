@@ -49,11 +49,25 @@ The frontend foundation exists with a research question input.
 
 The frontend can show whether the backend health endpoint is reachable.
 
-The frontend can submit a research question to the backend placeholder endpoint.
+The frontend can submit a research question and show basic search results.
+
+The backend can query local SearXNG and return basic search results.
 
 Learning notes can live in `notes/`, which is ignored by Git.
 
 ## Backend
+
+Start local search:
+
+```powershell
+docker compose up -d searxng
+```
+
+SearXNG runs at:
+
+```text
+http://localhost:8888
+```
 
 Run the backend:
 
@@ -73,7 +87,7 @@ Expected response:
 { "status": "ok" }
 ```
 
-Submit a placeholder research request:
+Submit a research request:
 
 ```powershell
 curl -Method POST http://127.0.0.1:4000/research `
@@ -85,9 +99,16 @@ Expected response:
 
 ```json
 {
-  "status": "accepted",
+  "status": "searched",
   "question": "What is local-first AI?",
-  "message": "Research pipeline is not implemented yet."
+  "message": "Search completed.",
+  "results": [
+    {
+      "title": "Example result",
+      "url": "https://example.com",
+      "snippet": "Example search result snippet."
+    }
+  ]
 }
 ```
 
@@ -144,10 +165,16 @@ npm run build
 Terminal 1:
 
 ```powershell
-cargo run --manifest-path backend/Cargo.toml
+docker compose up -d searxng
 ```
 
 Terminal 2:
+
+```powershell
+cargo run --manifest-path backend/Cargo.toml
+```
+
+Terminal 3:
 
 ```powershell
 cd frontend
@@ -162,7 +189,7 @@ http://localhost:3000
 
 The frontend should show `Backend connected` when the backend is running.
 
-Type a question and submit it. The frontend should show the backend placeholder response.
+Type a question and submit it. The frontend should show basic search results.
 
 ## Learning Goal
 

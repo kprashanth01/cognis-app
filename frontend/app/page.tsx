@@ -93,9 +93,29 @@ export default function Home() {
 
         {submitState.status === "success" ? (
           <section className="result-panel" aria-live="polite">
-            <p className="result-label">Backend response</p>
+            <p className="result-label">Search results</p>
             <h2>{submitState.response.question}</h2>
             <p>{submitState.response.message}</p>
+            {submitState.response.results.length > 0 ? (
+              <div className="search-result-list">
+                {submitState.response.results.map((result) => (
+                  <article
+                    className="search-result-card"
+                    key={`${result.url}-${result.title}`}
+                  >
+                    <h3>
+                      <a href={result.url} target="_blank" rel="noreferrer">
+                        {result.title}
+                      </a>
+                    </h3>
+                    <p className="search-result-url">{result.url}</p>
+                    <p>{result.snippet || "No snippet returned."}</p>
+                  </article>
+                ))}
+              </div>
+            ) : (
+              <p>No search results were returned.</p>
+            )}
           </section>
         ) : null}
 
