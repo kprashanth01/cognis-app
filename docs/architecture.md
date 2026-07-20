@@ -70,6 +70,7 @@ Technical:
 - `source_contents`: fetched source text, title, URL, fetch status, and fetch error if the page could not be fetched.
 - `source_chunks`: ordered chunks of fetched source text for future retrieval.
 - `chunk_embeddings`: generated vector records for source chunks, including status and errors.
+- `vector_storage_records`: Qdrant collection, point ID, storage status, and storage errors for embeddings.
 
 ## Current Implementation Status
 
@@ -89,6 +90,7 @@ Implemented:
 - the backend can fetch search result pages and store extracted source text.
 - the backend can split extracted source text into ordered chunks.
 - the backend can generate and store deterministic development embeddings for source chunks.
+- the backend can store generated chunk vectors in local Qdrant.
 - the frontend can display returned search result titles, URLs, and snippets.
 
 Not implemented yet:
