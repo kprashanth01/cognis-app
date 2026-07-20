@@ -4,11 +4,21 @@ export type SearchResult = {
   snippet: string;
 };
 
+export type RetrievedChunk = {
+  title: string;
+  url: string;
+  chunk_index: number;
+  content: string;
+  score: number;
+};
+
 export type ResearchResponse = {
   status: "searched";
   question: string;
   message: string;
   results: SearchResult[];
+  retrieval_status: "retrieved" | "failed";
+  retrieved_chunks: RetrievedChunk[];
 };
 
 export type ResearchResult =

@@ -37,7 +37,7 @@
 
 - Introduce embeddings. Done.
 - Introduce Qdrant. Done.
-- Retrieve relevant source chunks.
+- Retrieve relevant source chunks. Done.
 
 ## Phase 7: Answer Generation
 

@@ -116,6 +116,35 @@ export default function Home() {
             ) : (
               <p>No search results were returned.</p>
             )}
+
+            {submitState.response.retrieved_chunks.length > 0 ? (
+              <div className="retrieved-chunk-list">
+                <p className="result-label">Relevant chunks</p>
+                {submitState.response.retrieved_chunks.map((chunk) => (
+                  <article
+                    className="retrieved-chunk-card"
+                    key={`${chunk.url}-${chunk.chunk_index}`}
+                  >
+                    <div className="retrieved-chunk-header">
+                      <h3>
+                        <a href={chunk.url} target="_blank" rel="noreferrer">
+                          {chunk.title}
+                        </a>
+                      </h3>
+                      <span>{chunk.score.toFixed(2)}</span>
+                    </div>
+                    <p className="search-result-url">{chunk.url}</p>
+                    <p>{chunk.content}</p>
+                  </article>
+                ))}
+              </div>
+            ) : null}
+
+            {submitState.response.retrieval_status === "failed" ? (
+              <p className="retrieval-status">
+                Vector retrieval unavailable for this request.
+              </p>
+            ) : null}
           </section>
         ) : null}
 

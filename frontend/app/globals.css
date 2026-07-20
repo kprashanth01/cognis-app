@@ -262,6 +262,55 @@ h1 {
   font-size: 0.9rem;
 }
 
+.retrieved-chunk-list {
+  display: grid;
+  gap: 12px;
+  margin-top: 18px;
+}
+
+.retrieved-chunk-card {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #fbfcfe;
+  padding: 14px;
+}
+
+.retrieved-chunk-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.retrieved-chunk-header h3 {
+  margin: 0 0 6px;
+  font-size: 1rem;
+  line-height: 1.35;
+}
+
+.retrieved-chunk-header a {
+  color: var(--accent-strong);
+  text-decoration: none;
+}
+
+.retrieved-chunk-header a:hover {
+  text-decoration: underline;
+}
+
+.retrieved-chunk-header span {
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  padding: 3px 8px;
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
+.retrieval-status {
+  margin-top: 16px;
+}
+
 .examples {
   margin-top: 24px;
 }
@@ -313,6 +362,10 @@ h1 {
   .backend-status {
     flex-direction: column;
     align-items: flex-start;
+  }
+
+  .retrieved-chunk-header {
+    flex-direction: column;
   }
 
   .example-list {
