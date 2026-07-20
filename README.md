@@ -49,6 +49,8 @@ The frontend foundation exists with a research question input.
 
 The frontend can show whether the backend health endpoint is reachable.
 
+The frontend can submit a research question to the backend placeholder endpoint.
+
 Learning notes can live in `notes/`, which is ignored by Git.
 
 ## Backend
@@ -159,6 +161,8 @@ http://localhost:3000
 ```
 
 The frontend should show `Backend connected` when the backend is running.
+
+Type a question and submit it. The frontend should show the backend placeholder response.
 
 ## Learning Goal
 

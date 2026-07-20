@@ -74,10 +74,10 @@ Implemented:
 - `POST /research` accepts a research question and returns a placeholder response.
 - the frontend renders a research question input.
 - the frontend shows whether the backend health endpoint is reachable.
+- the frontend can submit a research question to `POST /research`.
 
 Not implemented yet:
 
-- frontend research question submission
 - search
 - scraping
 - database storage

@@ -2,6 +2,10 @@
 
 import { FormEvent, useMemo, useState } from "react";
 import { BackendStatusCard } from "./components/backend-status";
+import {
+  ResearchResponse,
+  submitResearchQuestion
+} from "./lib/research-api";
 
 const exampleQuestions = [
   "What are the tradeoffs of local-first AI research tools?",
@@ -9,14 +13,47 @@ const exampleQuestions = [
   "What should I learn before building a RAG system?"
 ];
 
+type SubmitState =
+  | {
+      status: "idle" | "submitting";
+    }
+  | {
+      status: "success";
+      response: ResearchResponse;
+    }
+  | {
+      status: "error";
+      message: string;
+    };
+
 export default function Home() {
   const [question, setQuestion] = useState("");
+  const [submitState, setSubmitState] = useState<SubmitState>({
+    status: "idle"
+  });
   const trimmedQuestion = question.trim();
 
   const characterCount = useMemo(() => question.length, [question]);
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+
+    setSubmitState({ status: "submitting" });
+
+    const result = await submitResearchQuestion(question);
+
+    if (result.ok) {
+      setSubmitState({
+        status: "success",
+        response: result.data
+      });
+      return;
+    }
+
+    setSubmitState({
+      status: "error",
+      message: result.error
+    });
   }
 
   return (
@@ -43,11 +80,32 @@ export default function Home() {
           />
           <div className="form-footer">
             <span>{characterCount} characters</span>
-            <button type="submit" disabled={!trimmedQuestion}>
-              Prepare question
+            <button
+              type="submit"
+              disabled={!trimmedQuestion || submitState.status === "submitting"}
+            >
+              {submitState.status === "submitting"
+                ? "Submitting..."
+                : "Submit question"}
             </button>
           </div>
         </form>
+
+        {submitState.status === "success" ? (
+          <section className="result-panel" aria-live="polite">
+            <p className="result-label">Backend response</p>
+            <h2>{submitState.response.question}</h2>
+            <p>{submitState.response.message}</p>
+          </section>
+        ) : null}
+
+        {submitState.status === "error" ? (
+          <section className="result-panel result-panel-error" aria-live="polite">
+            <p className="result-label">Request failed</p>
+            <h2>{submitState.message}</h2>
+            <p>Check the question and make sure the backend is running.</p>
+          </section>
+        ) : null}
 
         <section className="examples" aria-labelledby="examples-title">
           <h2 id="examples-title">Example questions</h2>

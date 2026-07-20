@@ -21,6 +21,7 @@
 ## Phase 4: Local Search
 
 - Create a backend research request endpoint. Done.
+- Submit research questions from the frontend. Done.
 - Introduce SearXNG.
 - Search the web from the backend.
 - Store search result metadata.
