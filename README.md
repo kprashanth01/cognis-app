@@ -61,6 +61,8 @@ The backend can split extracted source text into ordered chunks.
 
 The backend can generate and store development embeddings for source chunks.
 
+The backend can store generated chunk vectors in local Qdrant.
+
 Learning notes can live in `notes/`, which is ignored by Git.
 
 ## Backend
@@ -68,7 +70,7 @@ Learning notes can live in `notes/`, which is ignored by Git.
 Start local infrastructure:
 
 ```powershell
-docker compose up -d postgres searxng
+docker compose up -d postgres searxng qdrant
 ```
 
 Local service URLs:
@@ -76,6 +78,7 @@ Local service URLs:
 ```text
 PostgreSQL: postgres://cognis:cognis@127.0.0.1:5433/cognis?sslmode=disable
 SearXNG: http://localhost:8888
+Qdrant: http://localhost:6333
 ```
 
 Optional backend configuration:
@@ -180,7 +183,7 @@ npm run build
 Terminal 1:
 
 ```powershell
-docker compose up -d postgres searxng
+docker compose up -d postgres searxng qdrant
 ```
 
 Terminal 2:
@@ -206,7 +209,7 @@ The frontend should show `Backend connected` when the backend is running.
 
 Type a question and submit it. The frontend should show basic search results.
 
-The backend should also store the question, search result metadata, extracted source text, source chunks, and development embedding records in PostgreSQL.
+The backend should also store pipeline records in PostgreSQL and generated vectors in Qdrant.
 
 ## Learning Goal
 

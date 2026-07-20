@@ -96,6 +96,44 @@ pub struct StoredChunkEmbedding {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub enum VectorStoreStatus {
+    Stored,
+    Failed,
+}
+
+impl VectorStoreStatus {
+    fn as_str(&self) -> &'static str {
+        match self {
+            Self::Stored => "stored",
+            Self::Failed => "failed",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct StoredVectorRecord {
+    pub result_rank: i32,
+    pub chunk_index: i32,
+    pub collection_name: String,
+    pub point_id: String,
+    pub status: VectorStoreStatus,
+    pub error_message: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum VectorStoreOutcome {
+    Stored {
+        collection_name: String,
+        point_id: String,
+    },
+    Failed {
+        collection_name: String,
+        point_id: String,
+        error_message: String,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub enum EmbeddingOutcome {
     Generated {
         model: String,
@@ -164,6 +202,11 @@ pub trait EmbeddingGenerator: Send + Sync {
 }
 
 #[async_trait]
+pub trait VectorStore: Send + Sync {
+    async fn store(&self, embedding: &StoredChunkEmbedding) -> VectorStoreOutcome;
+}
+
+#[async_trait]
 pub trait ResearchRepository: Send + Sync {
     async fn store_search_results(
         &self,
@@ -172,6 +215,7 @@ pub trait ResearchRepository: Send + Sync {
         sources: &[StoredSourceContent],
         chunks: &[StoredSourceChunk],
         embeddings: &[StoredChunkEmbedding],
+        vectors: &[StoredVectorRecord],
     ) -> Result<(), RepositoryError>;
 }
 
@@ -180,6 +224,7 @@ struct AppState {
     search_provider: Arc<dyn SearchProvider>,
     source_fetcher: Arc<dyn SourceFetcher>,
     embedding_generator: Arc<dyn EmbeddingGenerator>,
+    vector_store: Arc<dyn VectorStore>,
     research_repository: Arc<dyn ResearchRepository>,
 }
 
@@ -217,6 +262,7 @@ pub async fn app_from_env() -> Result<Router, StartupError> {
         PostgresResearchRepository { pool },
         HtmlSourceFetcher::new(),
         DeterministicEmbeddingGenerator,
+        QdrantVectorStore::from_env(),
     ))
 }
 
@@ -226,6 +272,7 @@ pub fn app_with_search_provider(search_provider: impl SearchProvider + 'static) 
         NoopResearchRepository,
         NoopSourceFetcher,
         DeterministicEmbeddingGenerator,
+        NoopVectorStore,
     )
 }
 
@@ -234,11 +281,13 @@ pub fn app_with_dependencies(
     research_repository: impl ResearchRepository + 'static,
     source_fetcher: impl SourceFetcher + 'static,
     embedding_generator: impl EmbeddingGenerator + 'static,
+    vector_store: impl VectorStore + 'static,
 ) -> Router {
     let state = AppState {
         search_provider: Arc::new(search_provider),
         source_fetcher: Arc::new(source_fetcher),
         embedding_generator: Arc::new(embedding_generator),
+        vector_store: Arc::new(vector_store),
         research_repository: Arc::new(research_repository),
     };
 
@@ -306,10 +355,25 @@ async fn research(
         let outcome = state.embedding_generator.embed(chunk).await;
         embeddings.push(embedding_from_outcome(chunk, outcome));
     }
+    let mut vectors = Vec::with_capacity(embeddings.len());
+    for embedding in embeddings
+        .iter()
+        .filter(|embedding| embedding.status == EmbeddingStatus::Generated)
+    {
+        let outcome = state.vector_store.store(embedding).await;
+        vectors.push(vector_record_from_outcome(embedding, outcome));
+    }
 
     state
         .research_repository
-        .store_search_results(question, &stored_results, &sources, &chunks, &embeddings)
+        .store_search_results(
+            question,
+            &stored_results,
+            &sources,
+            &chunks,
+            &embeddings,
+            &vectors,
+        )
         .await
         .map_err(|_| {
             (
@@ -353,6 +417,37 @@ fn embedding_from_outcome(
             dimensions: 0,
             vector: Vec::new(),
             status: EmbeddingStatus::Failed,
+            error_message: Some(error_message),
+        },
+    }
+}
+
+fn vector_record_from_outcome(
+    embedding: &StoredChunkEmbedding,
+    outcome: VectorStoreOutcome,
+) -> StoredVectorRecord {
+    match outcome {
+        VectorStoreOutcome::Stored {
+            collection_name,
+            point_id,
+        } => StoredVectorRecord {
+            result_rank: embedding.result_rank,
+            chunk_index: embedding.chunk_index,
+            collection_name,
+            point_id,
+            status: VectorStoreStatus::Stored,
+            error_message: None,
+        },
+        VectorStoreOutcome::Failed {
+            collection_name,
+            point_id,
+            error_message,
+        } => StoredVectorRecord {
+            result_rank: embedding.result_rank,
+            chunk_index: embedding.chunk_index,
+            collection_name,
+            point_id,
+            status: VectorStoreStatus::Failed,
             error_message: Some(error_message),
         },
     }
@@ -632,6 +727,7 @@ impl ResearchRepository for NoopResearchRepository {
         _sources: &[StoredSourceContent],
         _chunks: &[StoredSourceChunk],
         _embeddings: &[StoredChunkEmbedding],
+        _vectors: &[StoredVectorRecord],
     ) -> Result<(), RepositoryError> {
         Ok(())
     }
@@ -681,6 +777,183 @@ fn deterministic_embedding(content: &str) -> Vec<f32> {
     vector
 }
 
+struct NoopVectorStore;
+
+#[async_trait]
+impl VectorStore for NoopVectorStore {
+    async fn store(&self, embedding: &StoredChunkEmbedding) -> VectorStoreOutcome {
+        VectorStoreOutcome::Stored {
+            collection_name: "cognis_chunks".to_owned(),
+            point_id: vector_point_id(embedding),
+        }
+    }
+}
+
+fn vector_point_id(embedding: &StoredChunkEmbedding) -> String {
+    format!("{}-{}", embedding.result_rank, embedding.chunk_index)
+}
+
+#[derive(Clone)]
+struct QdrantVectorStore {
+    base_url: String,
+    collection_name: String,
+    client: reqwest::Client,
+}
+
+impl QdrantVectorStore {
+    fn from_env() -> Self {
+        Self {
+            base_url: env::var("QDRANT_URL").unwrap_or_else(|_| "http://127.0.0.1:6333".to_owned()),
+            collection_name: env::var("QDRANT_COLLECTION")
+                .unwrap_or_else(|_| "cognis_chunks".to_owned()),
+            client: reqwest::Client::new(),
+        }
+    }
+
+    async fn ensure_collection(&self, vector_size: usize) -> Result<(), String> {
+        let url = reqwest::Url::parse(&self.base_url)
+            .and_then(|base_url| base_url.join(&format!("/collections/{}", self.collection_name)))
+            .map_err(|error| error.to_string())?;
+
+        let response = self
+            .client
+            .put(url)
+            .json(&QdrantCreateCollectionRequest {
+                vectors: QdrantVectorConfig {
+                    size: vector_size,
+                    distance: "Cosine",
+                },
+            })
+            .send()
+            .await
+            .map_err(|error| error.to_string())?;
+
+        if response.status().is_success() || response.status().as_u16() == 409 {
+            return Ok(());
+        }
+
+        Err(format!(
+            "Qdrant collection setup failed: {}",
+            response.status()
+        ))
+    }
+}
+
+#[async_trait]
+impl VectorStore for QdrantVectorStore {
+    async fn store(&self, embedding: &StoredChunkEmbedding) -> VectorStoreOutcome {
+        let point_id = qdrant_point_id(embedding);
+
+        if let Err(error_message) = self.ensure_collection(embedding.vector.len()).await {
+            return VectorStoreOutcome::Failed {
+                collection_name: self.collection_name.clone(),
+                point_id,
+                error_message,
+            };
+        }
+
+        let url = match reqwest::Url::parse(&self.base_url).and_then(|base_url| {
+            base_url.join(&format!(
+                "/collections/{}/points?wait=true",
+                self.collection_name
+            ))
+        }) {
+            Ok(url) => url,
+            Err(error) => {
+                return VectorStoreOutcome::Failed {
+                    collection_name: self.collection_name.clone(),
+                    point_id,
+                    error_message: error.to_string(),
+                };
+            }
+        };
+
+        let response = self
+            .client
+            .put(url)
+            .json(&QdrantUpsertPointsRequest {
+                points: vec![QdrantPoint {
+                    id: point_id.clone(),
+                    vector: embedding.vector.clone(),
+                    payload: QdrantPayload {
+                        result_rank: embedding.result_rank,
+                        chunk_index: embedding.chunk_index,
+                        model: embedding.model.clone(),
+                    },
+                }],
+            })
+            .send()
+            .await;
+
+        match response {
+            Ok(response) if response.status().is_success() => VectorStoreOutcome::Stored {
+                collection_name: self.collection_name.clone(),
+                point_id,
+            },
+            Ok(response) => VectorStoreOutcome::Failed {
+                collection_name: self.collection_name.clone(),
+                point_id,
+                error_message: format!("Qdrant point upsert failed: {}", response.status()),
+            },
+            Err(error) => VectorStoreOutcome::Failed {
+                collection_name: self.collection_name.clone(),
+                point_id,
+                error_message: error.to_string(),
+            },
+        }
+    }
+}
+
+fn qdrant_point_id(embedding: &StoredChunkEmbedding) -> String {
+    use std::{
+        collections::hash_map::DefaultHasher,
+        hash::{Hash, Hasher},
+    };
+
+    let mut hasher = DefaultHasher::new();
+    embedding.result_rank.hash(&mut hasher);
+    embedding.chunk_index.hash(&mut hasher);
+    embedding.model.hash(&mut hasher);
+    for value in &embedding.vector {
+        value.to_bits().hash(&mut hasher);
+    }
+
+    format!(
+        "00000000-0000-0000-0000-{:012x}",
+        hasher.finish() & 0xffffffffffff
+    )
+}
+
+#[derive(Serialize)]
+struct QdrantCreateCollectionRequest {
+    vectors: QdrantVectorConfig,
+}
+
+#[derive(Serialize)]
+struct QdrantVectorConfig {
+    size: usize,
+    distance: &'static str,
+}
+
+#[derive(Serialize)]
+struct QdrantUpsertPointsRequest {
+    points: Vec<QdrantPoint>,
+}
+
+#[derive(Serialize)]
+struct QdrantPoint {
+    id: String,
+    vector: Vec<f32>,
+    payload: QdrantPayload,
+}
+
+#[derive(Serialize)]
+struct QdrantPayload {
+    result_rank: i32,
+    chunk_index: i32,
+    model: String,
+}
+
 struct PostgresResearchRepository {
     pool: PgPool,
 }
@@ -694,6 +967,7 @@ impl ResearchRepository for PostgresResearchRepository {
         sources: &[StoredSourceContent],
         chunks: &[StoredSourceChunk],
         embeddings: &[StoredChunkEmbedding],
+        vectors: &[StoredVectorRecord],
     ) -> Result<(), RepositoryError> {
         let mut transaction = self.pool.begin().await.map_err(|_| RepositoryError)?;
         let research_request_id: i64 =
@@ -761,10 +1035,11 @@ impl ResearchRepository for PostgresResearchRepository {
                         embedding.result_rank == result.rank
                             && embedding.chunk_index == chunk.chunk_index
                     }) {
-                        sqlx::query(
+                        let chunk_embedding_id: i64 = sqlx::query_scalar(
                             "INSERT INTO chunk_embeddings \
                             (source_chunk_id, model, dimensions, vector, embedding_status, error_message) \
-                            VALUES ($1, $2, $3, $4, $5, $6)",
+                            VALUES ($1, $2, $3, $4, $5, $6) \
+                            RETURNING id",
                         )
                         .bind(source_chunk_id)
                         .bind(&embedding.model)
@@ -772,9 +1047,28 @@ impl ResearchRepository for PostgresResearchRepository {
                         .bind(&embedding.vector)
                         .bind(embedding.status.as_str())
                         .bind(&embedding.error_message)
-                        .execute(&mut *transaction)
+                        .fetch_one(&mut *transaction)
                         .await
                         .map_err(|_| RepositoryError)?;
+
+                        if let Some(vector) = vectors.iter().find(|vector| {
+                            vector.result_rank == result.rank
+                                && vector.chunk_index == chunk.chunk_index
+                        }) {
+                            sqlx::query(
+                                "INSERT INTO vector_storage_records \
+                                (chunk_embedding_id, collection_name, point_id, storage_status, error_message) \
+                                VALUES ($1, $2, $3, $4, $5)",
+                            )
+                            .bind(chunk_embedding_id)
+                            .bind(&vector.collection_name)
+                            .bind(&vector.point_id)
+                            .bind(vector.status.as_str())
+                            .bind(&vector.error_message)
+                            .execute(&mut *transaction)
+                            .await
+                            .map_err(|_| RepositoryError)?;
+                        }
                     }
                 }
             }

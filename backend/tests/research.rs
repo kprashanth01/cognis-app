@@ -6,6 +6,7 @@ use cognis_backend::{
     EmbeddingGenerator, EmbeddingOutcome, EmbeddingStatus, RepositoryError, ResearchRepository,
     SearchError, SearchProvider, SearchResult, SourceFetchOutcome, SourceFetcher, SourceStatus,
     StoredChunkEmbedding, StoredSearchResult, StoredSourceChunk, StoredSourceContent,
+    StoredVectorRecord, VectorStore, VectorStoreOutcome, VectorStoreStatus,
 };
 use serde_json::json;
 use std::{
@@ -213,6 +214,22 @@ async fn research_endpoint_stores_question_and_search_result_metadata() {
                 },
             ),
         ])),
+        FakeVectorStore::new(HashMap::from([
+            (
+                (1, 0),
+                VectorStoreOutcome::Stored {
+                    collection_name: "cognis_chunks".to_owned(),
+                    point_id: "1-0".to_owned(),
+                },
+            ),
+            (
+                (2, 0),
+                VectorStoreOutcome::Stored {
+                    collection_name: "cognis_chunks".to_owned(),
+                    point_id: "2-0".to_owned(),
+                },
+            ),
+        ])),
     )
     .oneshot(
         Request::builder()
@@ -298,6 +315,24 @@ async fn research_endpoint_stores_question_and_search_result_metadata() {
                     error_message: None,
                 },
             ],
+            vectors: vec![
+                StoredVectorRecord {
+                    result_rank: 1,
+                    chunk_index: 0,
+                    collection_name: "cognis_chunks".to_owned(),
+                    point_id: "1-0".to_owned(),
+                    status: VectorStoreStatus::Stored,
+                    error_message: None,
+                },
+                StoredVectorRecord {
+                    result_rank: 2,
+                    chunk_index: 0,
+                    collection_name: "cognis_chunks".to_owned(),
+                    point_id: "2-0".to_owned(),
+                    status: VectorStoreStatus::Stored,
+                    error_message: None,
+                },
+            ],
         })
     );
 }
@@ -325,6 +360,7 @@ async fn research_endpoint_records_source_fetch_failures_without_failing_request
             },
         )])),
         FakeEmbeddingGenerator::new(HashMap::new()),
+        FakeVectorStore::new(HashMap::new()),
     )
     .oneshot(
         Request::builder()
@@ -371,6 +407,14 @@ async fn research_endpoint_records_source_fetch_failures_without_failing_request
             .map(|recorded| &recorded.embeddings),
         Some(&Vec::new())
     );
+    assert_eq!(
+        recorded
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|recorded| &recorded.vectors),
+        Some(&Vec::new())
+    );
 }
 
 #[tokio::test]
@@ -403,6 +447,7 @@ async fn research_endpoint_records_embedding_failures_without_failing_request() 
                 error_message: "Embedding service unavailable.".to_owned(),
             },
         )])),
+        FakeVectorStore::new(HashMap::new()),
     )
     .oneshot(
         Request::builder()
@@ -434,6 +479,84 @@ async fn research_endpoint_records_embedding_failures_without_failing_request() 
             error_message: Some("Embedding service unavailable.".to_owned()),
         }])
     );
+    assert_eq!(
+        recorded
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|recorded| &recorded.vectors),
+        Some(&Vec::new())
+    );
+}
+
+#[tokio::test]
+async fn research_endpoint_records_vector_storage_failures_without_failing_request() {
+    let recorded = Arc::new(Mutex::new(None));
+
+    let response = cognis_backend::app_with_dependencies(
+        FakeSearchProvider {
+            result: Ok(vec![SearchResult {
+                title: "Vector source".to_owned(),
+                url: "https://example.com/vector".to_owned(),
+                snippet: "A source that can be vectorized.".to_owned(),
+            }]),
+        },
+        FakeResearchRepository {
+            recorded: Arc::clone(&recorded),
+            result: Ok(()),
+        },
+        FakeSourceFetcher::new(HashMap::from([(
+            "https://example.com/vector".to_owned(),
+            SourceFetchOutcome::Fetched {
+                title: "Vector source".to_owned(),
+                content: "This chunk should reach Qdrant.".to_owned(),
+            },
+        )])),
+        FakeEmbeddingGenerator::new(HashMap::from([(
+            "This chunk should reach Qdrant.".to_owned(),
+            EmbeddingOutcome::Generated {
+                model: "fake-embedding-model".to_owned(),
+                vector: vec![0.1, 0.2, 0.3],
+            },
+        )])),
+        FakeVectorStore::new(HashMap::from([(
+            (1, 0),
+            VectorStoreOutcome::Failed {
+                collection_name: "cognis_chunks".to_owned(),
+                point_id: "1-0".to_owned(),
+                error_message: "Qdrant unavailable.".to_owned(),
+            },
+        )])),
+    )
+    .oneshot(
+        Request::builder()
+            .method("POST")
+            .uri("/research")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                json!({ "question": "What happens when vector storage fails?" }).to_string(),
+            ))
+            .unwrap(),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        recorded
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|recorded| &recorded.vectors),
+        Some(&vec![StoredVectorRecord {
+            result_rank: 1,
+            chunk_index: 0,
+            collection_name: "cognis_chunks".to_owned(),
+            point_id: "1-0".to_owned(),
+            status: VectorStoreStatus::Failed,
+            error_message: Some("Qdrant unavailable.".to_owned()),
+        }])
+    );
 }
 
 struct FakeSearchProvider {
@@ -454,6 +577,7 @@ struct RecordedResearch {
     sources: Vec<StoredSourceContent>,
     chunks: Vec<StoredSourceChunk>,
     embeddings: Vec<StoredChunkEmbedding>,
+    vectors: Vec<StoredVectorRecord>,
 }
 
 struct FakeResearchRepository {
@@ -470,6 +594,7 @@ impl ResearchRepository for FakeResearchRepository {
         sources: &[StoredSourceContent],
         chunks: &[StoredSourceChunk],
         embeddings: &[StoredChunkEmbedding],
+        vectors: &[StoredVectorRecord],
     ) -> Result<(), RepositoryError> {
         *self.recorded.lock().unwrap() = Some(RecordedResearch {
             question: question.to_owned(),
@@ -477,6 +602,7 @@ impl ResearchRepository for FakeResearchRepository {
             sources: sources.to_vec(),
             chunks: chunks.to_vec(),
             embeddings: embeddings.to_vec(),
+            vectors: vectors.to_vec(),
         });
 
         self.result.clone()
@@ -524,6 +650,30 @@ impl EmbeddingGenerator for FakeEmbeddingGenerator {
             .unwrap_or_else(|| EmbeddingOutcome::Failed {
                 model: "fake-embedding-model".to_owned(),
                 error_message: "No fake embedding outcome configured.".to_owned(),
+            })
+    }
+}
+
+struct FakeVectorStore {
+    outcomes: HashMap<(i32, i32), VectorStoreOutcome>,
+}
+
+impl FakeVectorStore {
+    fn new(outcomes: HashMap<(i32, i32), VectorStoreOutcome>) -> Self {
+        Self { outcomes }
+    }
+}
+
+#[async_trait::async_trait]
+impl VectorStore for FakeVectorStore {
+    async fn store(&self, embedding: &StoredChunkEmbedding) -> VectorStoreOutcome {
+        self.outcomes
+            .get(&(embedding.result_rank, embedding.chunk_index))
+            .cloned()
+            .unwrap_or_else(|| VectorStoreOutcome::Failed {
+                collection_name: "cognis_chunks".to_owned(),
+                point_id: format!("{}-{}", embedding.result_rank, embedding.chunk_index),
+                error_message: "No fake vector store outcome configured.".to_owned(),
             })
     }
 }
