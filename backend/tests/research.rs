@@ -2,8 +2,12 @@ use axum::{
     body::{Body, to_bytes},
     http::{Method, Request, StatusCode, header},
 };
-use cognis_backend::{SearchError, SearchProvider, SearchResult};
+use cognis_backend::{
+    RepositoryError, ResearchRepository, SearchError, SearchProvider, SearchResult,
+    StoredSearchResult,
+};
 use serde_json::json;
+use std::sync::{Arc, Mutex};
 use tower::ServiceExt;
 
 #[tokio::test]
@@ -150,6 +154,66 @@ async fn research_endpoint_returns_bad_gateway_when_search_fails() {
     );
 }
 
+#[tokio::test]
+async fn research_endpoint_stores_question_and_search_result_metadata() {
+    let recorded = Arc::new(Mutex::new(None));
+
+    let response = cognis_backend::app_with_dependencies(
+        FakeSearchProvider {
+            result: Ok(vec![
+                SearchResult {
+                    title: "Local-first software".to_owned(),
+                    url: "https://example.com/local-first".to_owned(),
+                    snippet: "Local-first apps keep useful data close to the user.".to_owned(),
+                },
+                SearchResult {
+                    title: "AI research systems".to_owned(),
+                    url: "https://example.com/ai-research".to_owned(),
+                    snippet: "Research systems gather evidence before answering.".to_owned(),
+                },
+            ]),
+        },
+        FakeResearchRepository {
+            recorded: Arc::clone(&recorded),
+            result: Ok(()),
+        },
+    )
+    .oneshot(
+        Request::builder()
+            .method("POST")
+            .uri("/research")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                json!({ "question": "  What is local-first AI?  " }).to_string(),
+            ))
+            .unwrap(),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        *recorded.lock().unwrap(),
+        Some(RecordedResearch {
+            question: "What is local-first AI?".to_owned(),
+            results: vec![
+                StoredSearchResult {
+                    rank: 1,
+                    title: "Local-first software".to_owned(),
+                    url: "https://example.com/local-first".to_owned(),
+                    snippet: "Local-first apps keep useful data close to the user.".to_owned(),
+                },
+                StoredSearchResult {
+                    rank: 2,
+                    title: "AI research systems".to_owned(),
+                    url: "https://example.com/ai-research".to_owned(),
+                    snippet: "Research systems gather evidence before answering.".to_owned(),
+                },
+            ],
+        })
+    );
+}
+
 struct FakeSearchProvider {
     result: Result<Vec<SearchResult>, SearchError>,
 }
@@ -157,6 +221,33 @@ struct FakeSearchProvider {
 #[async_trait::async_trait]
 impl SearchProvider for FakeSearchProvider {
     async fn search(&self, _query: &str) -> Result<Vec<SearchResult>, SearchError> {
+        self.result.clone()
+    }
+}
+
+#[derive(Debug, PartialEq)]
+struct RecordedResearch {
+    question: String,
+    results: Vec<StoredSearchResult>,
+}
+
+struct FakeResearchRepository {
+    recorded: Arc<Mutex<Option<RecordedResearch>>>,
+    result: Result<(), RepositoryError>,
+}
+
+#[async_trait::async_trait]
+impl ResearchRepository for FakeResearchRepository {
+    async fn store_search_results(
+        &self,
+        question: &str,
+        results: &[StoredSearchResult],
+    ) -> Result<(), RepositoryError> {
+        *self.recorded.lock().unwrap() = Some(RecordedResearch {
+            question: question.to_owned(),
+            results: results.to_vec(),
+        });
+
         self.result.clone()
     }
 }

@@ -24,7 +24,7 @@
 - Submit research questions from the frontend. Done.
 - Introduce SearXNG. Done.
 - Search the web from the backend. Done.
-- Store search result metadata.
+- Store search result metadata. Done.
 
 ## Phase 5: Source Extraction
 

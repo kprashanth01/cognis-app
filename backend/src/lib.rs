@@ -8,6 +8,7 @@ use axum::{
     routing::{get, post},
 };
 use serde::{Deserialize, Serialize};
+use sqlx::{PgPool, postgres::PgPoolOptions};
 use tower_http::cors::CorsLayer;
 
 #[derive(Serialize)]
@@ -27,17 +28,67 @@ pub struct SearchResult {
     pub snippet: String,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct StoredSearchResult {
+    pub rank: i32,
+    pub title: String,
+    pub url: String,
+    pub snippet: String,
+}
+
 #[derive(Clone, Debug)]
 pub struct SearchError;
+
+#[derive(Clone, Debug)]
+pub struct RepositoryError;
+
+#[derive(Debug)]
+pub enum StartupError {
+    Database(sqlx::Error),
+    Migration(sqlx::migrate::MigrateError),
+}
+
+impl std::fmt::Display for StartupError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Database(error) => write!(formatter, "database startup failed: {error}"),
+            Self::Migration(error) => write!(formatter, "database migration failed: {error}"),
+        }
+    }
+}
+
+impl std::error::Error for StartupError {}
+
+impl From<sqlx::Error> for StartupError {
+    fn from(error: sqlx::Error) -> Self {
+        Self::Database(error)
+    }
+}
+
+impl From<sqlx::migrate::MigrateError> for StartupError {
+    fn from(error: sqlx::migrate::MigrateError) -> Self {
+        Self::Migration(error)
+    }
+}
 
 #[async_trait]
 pub trait SearchProvider: Send + Sync {
     async fn search(&self, query: &str) -> Result<Vec<SearchResult>, SearchError>;
 }
 
+#[async_trait]
+pub trait ResearchRepository: Send + Sync {
+    async fn store_search_results(
+        &self,
+        question: &str,
+        results: &[StoredSearchResult],
+    ) -> Result<(), RepositoryError>;
+}
+
 #[derive(Clone)]
 struct AppState {
     search_provider: Arc<dyn SearchProvider>,
+    research_repository: Arc<dyn ResearchRepository>,
 }
 
 #[derive(Serialize)]
@@ -58,9 +109,33 @@ pub fn app() -> Router {
     app_with_search_provider(SearxngSearchProvider::from_env())
 }
 
+pub async fn app_from_env() -> Result<Router, StartupError> {
+    let database_url = env::var("DATABASE_URL")
+        .unwrap_or_else(|_| "postgres://cognis:cognis@127.0.0.1:5433/cognis".to_owned());
+    let pool = PgPoolOptions::new()
+        .max_connections(5)
+        .connect(&database_url)
+        .await?;
+
+    sqlx::migrate!("./migrations").run(&pool).await?;
+
+    Ok(app_with_dependencies(
+        SearxngSearchProvider::from_env(),
+        PostgresResearchRepository { pool },
+    ))
+}
+
 pub fn app_with_search_provider(search_provider: impl SearchProvider + 'static) -> Router {
+    app_with_dependencies(search_provider, NoopResearchRepository)
+}
+
+pub fn app_with_dependencies(
+    search_provider: impl SearchProvider + 'static,
+    research_repository: impl ResearchRepository + 'static,
+) -> Router {
     let state = AppState {
         search_provider: Arc::new(search_provider),
+        research_repository: Arc::new(research_repository),
     };
 
     Router::new()
@@ -99,6 +174,31 @@ async fn research(
             }),
         )
     })?;
+
+    let stored_results = results
+        .iter()
+        .enumerate()
+        .map(|(index, result)| StoredSearchResult {
+            rank: (index + 1) as i32,
+            title: result.title.clone(),
+            url: result.url.clone(),
+            snippet: result.snippet.clone(),
+        })
+        .collect::<Vec<_>>();
+
+    state
+        .research_repository
+        .store_search_results(question, &stored_results)
+        .await
+        .map_err(|_| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(ErrorResponse {
+                    error: "persistence_failed",
+                    message: "Research results could not be saved. Try again.",
+                }),
+            )
+        })?;
 
     Ok(Json(ResearchResponse {
         status: "searched",
@@ -167,6 +267,60 @@ struct SearxngResult {
     title: String,
     url: String,
     content: Option<String>,
+}
+
+struct NoopResearchRepository;
+
+#[async_trait]
+impl ResearchRepository for NoopResearchRepository {
+    async fn store_search_results(
+        &self,
+        _question: &str,
+        _results: &[StoredSearchResult],
+    ) -> Result<(), RepositoryError> {
+        Ok(())
+    }
+}
+
+struct PostgresResearchRepository {
+    pool: PgPool,
+}
+
+#[async_trait]
+impl ResearchRepository for PostgresResearchRepository {
+    async fn store_search_results(
+        &self,
+        question: &str,
+        results: &[StoredSearchResult],
+    ) -> Result<(), RepositoryError> {
+        let mut transaction = self.pool.begin().await.map_err(|_| RepositoryError)?;
+        let research_request_id: i64 =
+            sqlx::query_scalar("INSERT INTO research_requests (question) VALUES ($1) RETURNING id")
+                .bind(question)
+                .fetch_one(&mut *transaction)
+                .await
+                .map_err(|_| RepositoryError)?;
+
+        for result in results {
+            sqlx::query(
+                "INSERT INTO search_results \
+                (research_request_id, result_rank, title, url, snippet) \
+                VALUES ($1, $2, $3, $4, $5)",
+            )
+            .bind(research_request_id)
+            .bind(result.rank)
+            .bind(&result.title)
+            .bind(&result.url)
+            .bind(&result.snippet)
+            .execute(&mut *transaction)
+            .await
+            .map_err(|_| RepositoryError)?;
+        }
+
+        transaction.commit().await.map_err(|_| RepositoryError)?;
+
+        Ok(())
+    }
 }
 
 fn local_frontend_cors() -> CorsLayer {
