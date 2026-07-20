@@ -72,14 +72,14 @@ docker compose up -d postgres searxng
 Local service URLs:
 
 ```text
-PostgreSQL: postgres://cognis:cognis@127.0.0.1:5433/cognis
+PostgreSQL: postgres://cognis:cognis@127.0.0.1:5433/cognis?sslmode=disable
 SearXNG: http://localhost:8888
 ```
 
 Optional backend configuration:
 
 ```powershell
-$env:DATABASE_URL="postgres://cognis:cognis@127.0.0.1:5433/cognis"
+$env:DATABASE_URL="postgres://cognis:cognis@127.0.0.1:5433/cognis?sslmode=disable"
 ```
 
 Run the backend:

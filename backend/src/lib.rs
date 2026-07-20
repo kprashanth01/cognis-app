@@ -157,8 +157,9 @@ pub fn app() -> Router {
 }
 
 pub async fn app_from_env() -> Result<Router, StartupError> {
-    let database_url = env::var("DATABASE_URL")
-        .unwrap_or_else(|_| "postgres://cognis:cognis@127.0.0.1:5433/cognis".to_owned());
+    let database_url = env::var("DATABASE_URL").unwrap_or_else(|_| {
+        "postgres://cognis:cognis@127.0.0.1:5433/cognis?sslmode=disable".to_owned()
+    });
     let pool = PgPoolOptions::new()
         .max_connections(5)
         .connect(&database_url)
