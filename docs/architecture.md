@@ -25,6 +25,7 @@ flowchart LR
   User --> Frontend
   Frontend --> Backend
   Backend --> Search
+  Backend --> Postgres
   Search --> Scraper
   Scraper --> Postgres
   Backend --> ML
@@ -62,6 +63,11 @@ Technical:
 8. The model writes an answer using the evidence.
 9. The backend streams the answer and citations to the frontend.
 
+## Current Database Schema
+
+- `research_requests`: one row per submitted question.
+- `search_results`: title, URL, snippet, and rank for each result returned for a research request.
+
 ## Current Implementation Status
 
 The backend foundation has been started with a Rust Axum service.
@@ -71,16 +77,16 @@ The frontend foundation has been started with a Next.js app.
 Implemented:
 
 - `GET /health` returns `{ "status": "ok" }`.
-- `POST /research` accepts a research question and returns a placeholder response.
+- `POST /research` accepts a research question and returns search results.
 - the frontend renders a research question input.
 - the frontend shows whether the backend health endpoint is reachable.
 - the frontend can submit a research question to `POST /research`.
 - the backend can query local SearXNG and return basic search results.
+- the backend can store research questions and search result metadata in PostgreSQL.
 - the frontend can display returned search result titles, URLs, and snippets.
 
 Not implemented yet:
 
 - scraping
-- database storage
 - vector retrieval
 - AI answer generation

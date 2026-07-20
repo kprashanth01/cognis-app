@@ -53,20 +53,29 @@ The frontend can submit a research question and show basic search results.
 
 The backend can query local SearXNG and return basic search results.
 
+The backend can store research questions and search result metadata in PostgreSQL.
+
 Learning notes can live in `notes/`, which is ignored by Git.
 
 ## Backend
 
-Start local search:
+Start local infrastructure:
 
 ```powershell
-docker compose up -d searxng
+docker compose up -d postgres searxng
 ```
 
-SearXNG runs at:
+Local service URLs:
 
 ```text
-http://localhost:8888
+PostgreSQL: postgres://cognis:cognis@127.0.0.1:5433/cognis
+SearXNG: http://localhost:8888
+```
+
+Optional backend configuration:
+
+```powershell
+$env:DATABASE_URL="postgres://cognis:cognis@127.0.0.1:5433/cognis"
 ```
 
 Run the backend:
@@ -165,7 +174,7 @@ npm run build
 Terminal 1:
 
 ```powershell
-docker compose up -d searxng
+docker compose up -d postgres searxng
 ```
 
 Terminal 2:
@@ -190,6 +199,8 @@ http://localhost:3000
 The frontend should show `Backend connected` when the backend is running.
 
 Type a question and submit it. The frontend should show basic search results.
+
+The backend should also store the question and search result metadata in PostgreSQL.
 
 ## Learning Goal
 
