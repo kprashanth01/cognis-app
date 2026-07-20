@@ -59,6 +59,8 @@ The backend can fetch search result pages and store extracted source text.
 
 The backend can split extracted source text into ordered chunks.
 
+The backend can generate and store development embeddings for source chunks.
+
 Learning notes can live in `notes/`, which is ignored by Git.
 
 ## Backend
@@ -204,7 +206,7 @@ The frontend should show `Backend connected` when the backend is running.
 
 Type a question and submit it. The frontend should show basic search results.
 
-The backend should also store the question, search result metadata, extracted source text, and source chunks in PostgreSQL.
+The backend should also store the question, search result metadata, extracted source text, source chunks, and development embedding records in PostgreSQL.
 
 ## Learning Goal
 

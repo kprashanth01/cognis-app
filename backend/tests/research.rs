@@ -3,9 +3,9 @@ use axum::{
     http::{Method, Request, StatusCode, header},
 };
 use cognis_backend::{
-    RepositoryError, ResearchRepository, SearchError, SearchProvider, SearchResult,
-    SourceFetchOutcome, SourceFetcher, SourceStatus, StoredSearchResult, StoredSourceChunk,
-    StoredSourceContent,
+    EmbeddingGenerator, EmbeddingOutcome, EmbeddingStatus, RepositoryError, ResearchRepository,
+    SearchError, SearchProvider, SearchResult, SourceFetchOutcome, SourceFetcher, SourceStatus,
+    StoredChunkEmbedding, StoredSearchResult, StoredSourceChunk, StoredSourceContent,
 };
 use serde_json::json;
 use std::{
@@ -197,6 +197,22 @@ async fn research_endpoint_stores_question_and_search_result_metadata() {
                 },
             ),
         ])),
+        FakeEmbeddingGenerator::new(HashMap::from([
+            (
+                "Local-first apps keep useful data close to the user.".to_owned(),
+                EmbeddingOutcome::Generated {
+                    model: "fake-embedding-model".to_owned(),
+                    vector: vec![0.1, 0.2, 0.3],
+                },
+            ),
+            (
+                "Research systems gather evidence before answering.".to_owned(),
+                EmbeddingOutcome::Generated {
+                    model: "fake-embedding-model".to_owned(),
+                    vector: vec![0.4, 0.5, 0.6],
+                },
+            ),
+        ])),
     )
     .oneshot(
         Request::builder()
@@ -262,6 +278,26 @@ async fn research_endpoint_stores_question_and_search_result_metadata() {
                     character_count: 50,
                 },
             ],
+            embeddings: vec![
+                StoredChunkEmbedding {
+                    result_rank: 1,
+                    chunk_index: 0,
+                    model: "fake-embedding-model".to_owned(),
+                    dimensions: 3,
+                    vector: vec![0.1, 0.2, 0.3],
+                    status: EmbeddingStatus::Generated,
+                    error_message: None,
+                },
+                StoredChunkEmbedding {
+                    result_rank: 2,
+                    chunk_index: 0,
+                    model: "fake-embedding-model".to_owned(),
+                    dimensions: 3,
+                    vector: vec![0.4, 0.5, 0.6],
+                    status: EmbeddingStatus::Generated,
+                    error_message: None,
+                },
+            ],
         })
     );
 }
@@ -288,6 +324,7 @@ async fn research_endpoint_records_source_fetch_failures_without_failing_request
                 error_message: "HTTP 503".to_owned(),
             },
         )])),
+        FakeEmbeddingGenerator::new(HashMap::new()),
     )
     .oneshot(
         Request::builder()
@@ -326,6 +363,77 @@ async fn research_endpoint_records_source_fetch_failures_without_failing_request
             .map(|recorded| &recorded.chunks),
         Some(&Vec::new())
     );
+    assert_eq!(
+        recorded
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|recorded| &recorded.embeddings),
+        Some(&Vec::new())
+    );
+}
+
+#[tokio::test]
+async fn research_endpoint_records_embedding_failures_without_failing_request() {
+    let recorded = Arc::new(Mutex::new(None));
+
+    let response = cognis_backend::app_with_dependencies(
+        FakeSearchProvider {
+            result: Ok(vec![SearchResult {
+                title: "Chunked source".to_owned(),
+                url: "https://example.com/chunked".to_owned(),
+                snippet: "A source that can be chunked.".to_owned(),
+            }]),
+        },
+        FakeResearchRepository {
+            recorded: Arc::clone(&recorded),
+            result: Ok(()),
+        },
+        FakeSourceFetcher::new(HashMap::from([(
+            "https://example.com/chunked".to_owned(),
+            SourceFetchOutcome::Fetched {
+                title: "Chunked source".to_owned(),
+                content: "This chunk cannot be embedded.".to_owned(),
+            },
+        )])),
+        FakeEmbeddingGenerator::new(HashMap::from([(
+            "This chunk cannot be embedded.".to_owned(),
+            EmbeddingOutcome::Failed {
+                model: "fake-embedding-model".to_owned(),
+                error_message: "Embedding service unavailable.".to_owned(),
+            },
+        )])),
+    )
+    .oneshot(
+        Request::builder()
+            .method("POST")
+            .uri("/research")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                json!({ "question": "What happens when embeddings fail?" }).to_string(),
+            ))
+            .unwrap(),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        recorded
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|recorded| &recorded.embeddings),
+        Some(&vec![StoredChunkEmbedding {
+            result_rank: 1,
+            chunk_index: 0,
+            model: "fake-embedding-model".to_owned(),
+            dimensions: 0,
+            vector: Vec::new(),
+            status: EmbeddingStatus::Failed,
+            error_message: Some("Embedding service unavailable.".to_owned()),
+        }])
+    );
 }
 
 struct FakeSearchProvider {
@@ -345,6 +453,7 @@ struct RecordedResearch {
     results: Vec<StoredSearchResult>,
     sources: Vec<StoredSourceContent>,
     chunks: Vec<StoredSourceChunk>,
+    embeddings: Vec<StoredChunkEmbedding>,
 }
 
 struct FakeResearchRepository {
@@ -360,12 +469,14 @@ impl ResearchRepository for FakeResearchRepository {
         results: &[StoredSearchResult],
         sources: &[StoredSourceContent],
         chunks: &[StoredSourceChunk],
+        embeddings: &[StoredChunkEmbedding],
     ) -> Result<(), RepositoryError> {
         *self.recorded.lock().unwrap() = Some(RecordedResearch {
             question: question.to_owned(),
             results: results.to_vec(),
             sources: sources.to_vec(),
             chunks: chunks.to_vec(),
+            embeddings: embeddings.to_vec(),
         });
 
         self.result.clone()
@@ -390,6 +501,29 @@ impl SourceFetcher for FakeSourceFetcher {
             .cloned()
             .unwrap_or_else(|| SourceFetchOutcome::Failed {
                 error_message: "No fake source outcome configured.".to_owned(),
+            })
+    }
+}
+
+struct FakeEmbeddingGenerator {
+    outcomes: HashMap<String, EmbeddingOutcome>,
+}
+
+impl FakeEmbeddingGenerator {
+    fn new(outcomes: HashMap<String, EmbeddingOutcome>) -> Self {
+        Self { outcomes }
+    }
+}
+
+#[async_trait::async_trait]
+impl EmbeddingGenerator for FakeEmbeddingGenerator {
+    async fn embed(&self, chunk: &StoredSourceChunk) -> EmbeddingOutcome {
+        self.outcomes
+            .get(&chunk.content)
+            .cloned()
+            .unwrap_or_else(|| EmbeddingOutcome::Failed {
+                model: "fake-embedding-model".to_owned(),
+                error_message: "No fake embedding outcome configured.".to_owned(),
             })
     }
 }
