@@ -71,6 +71,24 @@ Expected response:
 { "status": "ok" }
 ```
 
+Submit a placeholder research request:
+
+```powershell
+curl -Method POST http://127.0.0.1:4000/research `
+  -ContentType "application/json" `
+  -Body '{ "question": "What is local-first AI?" }'
+```
+
+Expected response:
+
+```json
+{
+  "status": "accepted",
+  "question": "What is local-first AI?",
+  "message": "Research pipeline is not implemented yet."
+}
+```
+
 Run backend tests:
 
 ```powershell

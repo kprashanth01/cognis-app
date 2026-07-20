@@ -71,12 +71,13 @@ The frontend foundation has been started with a Next.js app.
 Implemented:
 
 - `GET /health` returns `{ "status": "ok" }`.
+- `POST /research` accepts a research question and returns a placeholder response.
 - the frontend renders a research question input.
 - the frontend shows whether the backend health endpoint is reachable.
 
 Not implemented yet:
 
-- research question submission
+- frontend research question submission
 - search
 - scraping
 - database storage
