@@ -4,10 +4,13 @@ use axum::{
 };
 use cognis_backend::{
     RepositoryError, ResearchRepository, SearchError, SearchProvider, SearchResult,
-    StoredSearchResult,
+    SourceFetchOutcome, SourceFetcher, SourceStatus, StoredSearchResult, StoredSourceContent,
 };
 use serde_json::json;
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+};
 use tower::ServiceExt;
 
 #[tokio::test]
@@ -177,6 +180,22 @@ async fn research_endpoint_stores_question_and_search_result_metadata() {
             recorded: Arc::clone(&recorded),
             result: Ok(()),
         },
+        FakeSourceFetcher::new(HashMap::from([
+            (
+                "https://example.com/local-first".to_owned(),
+                SourceFetchOutcome::Fetched {
+                    title: "Local-first software".to_owned(),
+                    content: "Local-first apps keep useful data close to the user.".to_owned(),
+                },
+            ),
+            (
+                "https://example.com/ai-research".to_owned(),
+                SourceFetchOutcome::Fetched {
+                    title: "AI research systems".to_owned(),
+                    content: "Research systems gather evidence before answering.".to_owned(),
+                },
+            ),
+        ])),
     )
     .oneshot(
         Request::builder()
@@ -210,7 +229,79 @@ async fn research_endpoint_stores_question_and_search_result_metadata() {
                     snippet: "Research systems gather evidence before answering.".to_owned(),
                 },
             ],
+            sources: vec![
+                StoredSourceContent {
+                    result_rank: 1,
+                    url: "https://example.com/local-first".to_owned(),
+                    title: "Local-first software".to_owned(),
+                    content: "Local-first apps keep useful data close to the user.".to_owned(),
+                    status: SourceStatus::Fetched,
+                    error_message: None,
+                },
+                StoredSourceContent {
+                    result_rank: 2,
+                    url: "https://example.com/ai-research".to_owned(),
+                    title: "AI research systems".to_owned(),
+                    content: "Research systems gather evidence before answering.".to_owned(),
+                    status: SourceStatus::Fetched,
+                    error_message: None,
+                },
+            ],
         })
+    );
+}
+
+#[tokio::test]
+async fn research_endpoint_records_source_fetch_failures_without_failing_request() {
+    let recorded = Arc::new(Mutex::new(None));
+
+    let response = cognis_backend::app_with_dependencies(
+        FakeSearchProvider {
+            result: Ok(vec![SearchResult {
+                title: "Unavailable source".to_owned(),
+                url: "https://example.com/unavailable".to_owned(),
+                snippet: "This source cannot be fetched.".to_owned(),
+            }]),
+        },
+        FakeResearchRepository {
+            recorded: Arc::clone(&recorded),
+            result: Ok(()),
+        },
+        FakeSourceFetcher::new(HashMap::from([(
+            "https://example.com/unavailable".to_owned(),
+            SourceFetchOutcome::Failed {
+                error_message: "HTTP 503".to_owned(),
+            },
+        )])),
+    )
+    .oneshot(
+        Request::builder()
+            .method("POST")
+            .uri("/research")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                json!({ "question": "What happens when a source fails?" }).to_string(),
+            ))
+            .unwrap(),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        recorded
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|recorded| &recorded.sources),
+        Some(&vec![StoredSourceContent {
+            result_rank: 1,
+            url: "https://example.com/unavailable".to_owned(),
+            title: "Unavailable source".to_owned(),
+            content: String::new(),
+            status: SourceStatus::Failed,
+            error_message: Some("HTTP 503".to_owned()),
+        }])
     );
 }
 
@@ -229,6 +320,7 @@ impl SearchProvider for FakeSearchProvider {
 struct RecordedResearch {
     question: String,
     results: Vec<StoredSearchResult>,
+    sources: Vec<StoredSourceContent>,
 }
 
 struct FakeResearchRepository {
@@ -242,12 +334,36 @@ impl ResearchRepository for FakeResearchRepository {
         &self,
         question: &str,
         results: &[StoredSearchResult],
+        sources: &[StoredSourceContent],
     ) -> Result<(), RepositoryError> {
         *self.recorded.lock().unwrap() = Some(RecordedResearch {
             question: question.to_owned(),
             results: results.to_vec(),
+            sources: sources.to_vec(),
         });
 
         self.result.clone()
+    }
+}
+
+struct FakeSourceFetcher {
+    outcomes: HashMap<String, SourceFetchOutcome>,
+}
+
+impl FakeSourceFetcher {
+    fn new(outcomes: HashMap<String, SourceFetchOutcome>) -> Self {
+        Self { outcomes }
+    }
+}
+
+#[async_trait::async_trait]
+impl SourceFetcher for FakeSourceFetcher {
+    async fn fetch(&self, result: &SearchResult) -> SourceFetchOutcome {
+        self.outcomes
+            .get(&result.url)
+            .cloned()
+            .unwrap_or_else(|| SourceFetchOutcome::Failed {
+                error_message: "No fake source outcome configured.".to_owned(),
+            })
     }
 }

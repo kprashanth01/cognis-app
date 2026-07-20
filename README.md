@@ -55,6 +55,8 @@ The backend can query local SearXNG and return basic search results.
 
 The backend can store research questions and search result metadata in PostgreSQL.
 
+The backend can fetch search result pages and store extracted source text.
+
 Learning notes can live in `notes/`, which is ignored by Git.
 
 ## Backend
@@ -200,7 +202,7 @@ The frontend should show `Backend connected` when the backend is running.
 
 Type a question and submit it. The frontend should show basic search results.
 
-The backend should also store the question and search result metadata in PostgreSQL.
+The backend should also store the question, search result metadata, and extracted source text in PostgreSQL.
 
 ## Learning Goal
 

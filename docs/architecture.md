@@ -67,6 +67,7 @@ Technical:
 
 - `research_requests`: one row per submitted question.
 - `search_results`: title, URL, snippet, and rank for each result returned for a research request.
+- `source_contents`: fetched source text, title, URL, fetch status, and fetch error if the page could not be fetched.
 
 ## Current Implementation Status
 
@@ -83,10 +84,10 @@ Implemented:
 - the frontend can submit a research question to `POST /research`.
 - the backend can query local SearXNG and return basic search results.
 - the backend can store research questions and search result metadata in PostgreSQL.
+- the backend can fetch search result pages and store extracted source text.
 - the frontend can display returned search result titles, URLs, and snippets.
 
 Not implemented yet:
 
-- scraping
 - vector retrieval
 - AI answer generation
