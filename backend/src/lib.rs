@@ -62,6 +62,14 @@ pub struct StoredSourceContent {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub struct StoredSourceChunk {
+    pub result_rank: i32,
+    pub chunk_index: i32,
+    pub content: String,
+    pub character_count: i32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub enum SourceFetchOutcome {
     Fetched { title: String, content: String },
     Failed { error_message: String },
@@ -119,6 +127,7 @@ pub trait ResearchRepository: Send + Sync {
         question: &str,
         results: &[StoredSearchResult],
         sources: &[StoredSourceContent],
+        chunks: &[StoredSourceChunk],
     ) -> Result<(), RepositoryError>;
 }
 
@@ -237,9 +246,11 @@ async fn research(
         ));
     }
 
+    let chunks = chunks_from_sources(&sources);
+
     state
         .research_repository
-        .store_search_results(question, &stored_results, &sources)
+        .store_search_results(question, &stored_results, &sources, &chunks)
         .await
         .map_err(|_| {
             (
@@ -292,6 +303,62 @@ fn fallback_to_result_title(title: String, result: &SearchResult) -> String {
     }
 
     trimmed_title.to_owned()
+}
+
+const SOURCE_CHUNK_TARGET_CHARS: usize = 1_200;
+
+fn chunks_from_sources(sources: &[StoredSourceContent]) -> Vec<StoredSourceChunk> {
+    sources
+        .iter()
+        .filter(|source| source.status == SourceStatus::Fetched)
+        .flat_map(chunks_from_source)
+        .collect()
+}
+
+fn chunks_from_source(source: &StoredSourceContent) -> Vec<StoredSourceChunk> {
+    chunk_text(&source.content, SOURCE_CHUNK_TARGET_CHARS)
+        .into_iter()
+        .enumerate()
+        .map(|(index, content)| StoredSourceChunk {
+            result_rank: source.result_rank,
+            chunk_index: index as i32,
+            character_count: content.chars().count() as i32,
+            content,
+        })
+        .collect()
+}
+
+fn chunk_text(content: &str, target_chars: usize) -> Vec<String> {
+    let normalized_content = normalize_whitespace(content);
+
+    if normalized_content.is_empty() {
+        return Vec::new();
+    }
+
+    let mut chunks = Vec::new();
+    let mut current_chunk = String::new();
+
+    for word in normalized_content.split_whitespace() {
+        let projected_len = current_chunk.chars().count()
+            + word.chars().count()
+            + usize::from(!current_chunk.is_empty());
+
+        if projected_len > target_chars && !current_chunk.is_empty() {
+            chunks.push(current_chunk);
+            current_chunk = String::new();
+        }
+
+        if !current_chunk.is_empty() {
+            current_chunk.push(' ');
+        }
+        current_chunk.push_str(word);
+    }
+
+    if !current_chunk.is_empty() {
+        chunks.push(current_chunk);
+    }
+
+    chunks
 }
 
 #[derive(Clone)]
@@ -475,6 +542,7 @@ impl ResearchRepository for NoopResearchRepository {
         _question: &str,
         _results: &[StoredSearchResult],
         _sources: &[StoredSourceContent],
+        _chunks: &[StoredSourceChunk],
     ) -> Result<(), RepositoryError> {
         Ok(())
     }
@@ -503,6 +571,7 @@ impl ResearchRepository for PostgresResearchRepository {
         question: &str,
         results: &[StoredSearchResult],
         sources: &[StoredSourceContent],
+        chunks: &[StoredSourceChunk],
     ) -> Result<(), RepositoryError> {
         let mut transaction = self.pool.begin().await.map_err(|_| RepositoryError)?;
         let research_request_id: i64 =
@@ -532,10 +601,11 @@ impl ResearchRepository for PostgresResearchRepository {
                 .iter()
                 .find(|source| source.result_rank == result.rank)
             {
-                sqlx::query(
+                let source_content_id: i64 = sqlx::query_scalar(
                     "INSERT INTO source_contents \
                     (search_result_id, url, title, content, fetch_status, error_message) \
-                    VALUES ($1, $2, $3, $4, $5, $6)",
+                    VALUES ($1, $2, $3, $4, $5, $6) \
+                    RETURNING id",
                 )
                 .bind(search_result_id)
                 .bind(&source.url)
@@ -543,9 +613,27 @@ impl ResearchRepository for PostgresResearchRepository {
                 .bind(&source.content)
                 .bind(source.status.as_str())
                 .bind(&source.error_message)
-                .execute(&mut *transaction)
+                .fetch_one(&mut *transaction)
                 .await
                 .map_err(|_| RepositoryError)?;
+
+                for chunk in chunks
+                    .iter()
+                    .filter(|chunk| chunk.result_rank == result.rank)
+                {
+                    sqlx::query(
+                        "INSERT INTO source_chunks \
+                        (source_content_id, chunk_index, content, character_count) \
+                        VALUES ($1, $2, $3, $4)",
+                    )
+                    .bind(source_content_id)
+                    .bind(chunk.chunk_index)
+                    .bind(&chunk.content)
+                    .bind(chunk.character_count)
+                    .execute(&mut *transaction)
+                    .await
+                    .map_err(|_| RepositoryError)?;
+                }
             }
         }
 
@@ -567,7 +655,7 @@ fn local_frontend_cors() -> CorsLayer {
 
 #[cfg(test)]
 mod tests {
-    use super::{extract_readable_text, extract_title};
+    use super::{chunk_text, extract_readable_text, extract_title};
 
     #[test]
     fn extracts_title_and_decodes_basic_entities() {
@@ -595,6 +683,14 @@ mod tests {
         assert_eq!(
             extract_readable_text(html),
             "Local-first AI Evidence & citations matter."
+        );
+    }
+
+    #[test]
+    fn chunks_text_without_exceeding_target_when_possible() {
+        assert_eq!(
+            chunk_text("Alpha beta gamma delta", 12),
+            vec!["Alpha beta".to_owned(), "gamma delta".to_owned()]
         );
     }
 }

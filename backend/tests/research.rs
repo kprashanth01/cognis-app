@@ -4,7 +4,8 @@ use axum::{
 };
 use cognis_backend::{
     RepositoryError, ResearchRepository, SearchError, SearchProvider, SearchResult,
-    SourceFetchOutcome, SourceFetcher, SourceStatus, StoredSearchResult, StoredSourceContent,
+    SourceFetchOutcome, SourceFetcher, SourceStatus, StoredSearchResult, StoredSourceChunk,
+    StoredSourceContent,
 };
 use serde_json::json;
 use std::{
@@ -247,6 +248,20 @@ async fn research_endpoint_stores_question_and_search_result_metadata() {
                     error_message: None,
                 },
             ],
+            chunks: vec![
+                StoredSourceChunk {
+                    result_rank: 1,
+                    chunk_index: 0,
+                    content: "Local-first apps keep useful data close to the user.".to_owned(),
+                    character_count: 52,
+                },
+                StoredSourceChunk {
+                    result_rank: 2,
+                    chunk_index: 0,
+                    content: "Research systems gather evidence before answering.".to_owned(),
+                    character_count: 50,
+                },
+            ],
         })
     );
 }
@@ -303,6 +318,14 @@ async fn research_endpoint_records_source_fetch_failures_without_failing_request
             error_message: Some("HTTP 503".to_owned()),
         }])
     );
+    assert_eq!(
+        recorded
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|recorded| &recorded.chunks),
+        Some(&Vec::new())
+    );
 }
 
 struct FakeSearchProvider {
@@ -321,6 +344,7 @@ struct RecordedResearch {
     question: String,
     results: Vec<StoredSearchResult>,
     sources: Vec<StoredSourceContent>,
+    chunks: Vec<StoredSourceChunk>,
 }
 
 struct FakeResearchRepository {
@@ -335,11 +359,13 @@ impl ResearchRepository for FakeResearchRepository {
         question: &str,
         results: &[StoredSearchResult],
         sources: &[StoredSourceContent],
+        chunks: &[StoredSourceChunk],
     ) -> Result<(), RepositoryError> {
         *self.recorded.lock().unwrap() = Some(RecordedResearch {
             question: question.to_owned(),
             results: results.to_vec(),
             sources: sources.to_vec(),
+            chunks: chunks.to_vec(),
         });
 
         self.result.clone()

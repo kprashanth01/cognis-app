@@ -57,6 +57,8 @@ The backend can store research questions and search result metadata in PostgreSQ
 
 The backend can fetch search result pages and store extracted source text.
 
+The backend can split extracted source text into ordered chunks.
+
 Learning notes can live in `notes/`, which is ignored by Git.
 
 ## Backend
@@ -202,7 +204,7 @@ The frontend should show `Backend connected` when the backend is running.
 
 Type a question and submit it. The frontend should show basic search results.
 
-The backend should also store the question, search result metadata, and extracted source text in PostgreSQL.
+The backend should also store the question, search result metadata, extracted source text, and source chunks in PostgreSQL.
 
 ## Learning Goal
 
