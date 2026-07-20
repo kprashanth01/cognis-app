@@ -70,6 +70,44 @@ pub struct StoredSourceChunk {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub enum EmbeddingStatus {
+    Generated,
+    Failed,
+}
+
+impl EmbeddingStatus {
+    fn as_str(&self) -> &'static str {
+        match self {
+            Self::Generated => "generated",
+            Self::Failed => "failed",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct StoredChunkEmbedding {
+    pub result_rank: i32,
+    pub chunk_index: i32,
+    pub model: String,
+    pub dimensions: i32,
+    pub vector: Vec<f32>,
+    pub status: EmbeddingStatus,
+    pub error_message: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum EmbeddingOutcome {
+    Generated {
+        model: String,
+        vector: Vec<f32>,
+    },
+    Failed {
+        model: String,
+        error_message: String,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub enum SourceFetchOutcome {
     Fetched { title: String, content: String },
     Failed { error_message: String },
@@ -121,6 +159,11 @@ pub trait SourceFetcher: Send + Sync {
 }
 
 #[async_trait]
+pub trait EmbeddingGenerator: Send + Sync {
+    async fn embed(&self, chunk: &StoredSourceChunk) -> EmbeddingOutcome;
+}
+
+#[async_trait]
 pub trait ResearchRepository: Send + Sync {
     async fn store_search_results(
         &self,
@@ -128,6 +171,7 @@ pub trait ResearchRepository: Send + Sync {
         results: &[StoredSearchResult],
         sources: &[StoredSourceContent],
         chunks: &[StoredSourceChunk],
+        embeddings: &[StoredChunkEmbedding],
     ) -> Result<(), RepositoryError>;
 }
 
@@ -135,6 +179,7 @@ pub trait ResearchRepository: Send + Sync {
 struct AppState {
     search_provider: Arc<dyn SearchProvider>,
     source_fetcher: Arc<dyn SourceFetcher>,
+    embedding_generator: Arc<dyn EmbeddingGenerator>,
     research_repository: Arc<dyn ResearchRepository>,
 }
 
@@ -171,21 +216,29 @@ pub async fn app_from_env() -> Result<Router, StartupError> {
         SearxngSearchProvider::from_env(),
         PostgresResearchRepository { pool },
         HtmlSourceFetcher::new(),
+        DeterministicEmbeddingGenerator,
     ))
 }
 
 pub fn app_with_search_provider(search_provider: impl SearchProvider + 'static) -> Router {
-    app_with_dependencies(search_provider, NoopResearchRepository, NoopSourceFetcher)
+    app_with_dependencies(
+        search_provider,
+        NoopResearchRepository,
+        NoopSourceFetcher,
+        DeterministicEmbeddingGenerator,
+    )
 }
 
 pub fn app_with_dependencies(
     search_provider: impl SearchProvider + 'static,
     research_repository: impl ResearchRepository + 'static,
     source_fetcher: impl SourceFetcher + 'static,
+    embedding_generator: impl EmbeddingGenerator + 'static,
 ) -> Router {
     let state = AppState {
         search_provider: Arc::new(search_provider),
         source_fetcher: Arc::new(source_fetcher),
+        embedding_generator: Arc::new(embedding_generator),
         research_repository: Arc::new(research_repository),
     };
 
@@ -248,10 +301,15 @@ async fn research(
     }
 
     let chunks = chunks_from_sources(&sources);
+    let mut embeddings = Vec::with_capacity(chunks.len());
+    for chunk in &chunks {
+        let outcome = state.embedding_generator.embed(chunk).await;
+        embeddings.push(embedding_from_outcome(chunk, outcome));
+    }
 
     state
         .research_repository
-        .store_search_results(question, &stored_results, &sources, &chunks)
+        .store_search_results(question, &stored_results, &sources, &chunks, &embeddings)
         .await
         .map_err(|_| {
             (
@@ -269,6 +327,35 @@ async fn research(
         message: "Search completed.",
         results,
     }))
+}
+
+fn embedding_from_outcome(
+    chunk: &StoredSourceChunk,
+    outcome: EmbeddingOutcome,
+) -> StoredChunkEmbedding {
+    match outcome {
+        EmbeddingOutcome::Generated { model, vector } => StoredChunkEmbedding {
+            result_rank: chunk.result_rank,
+            chunk_index: chunk.chunk_index,
+            model,
+            dimensions: vector.len() as i32,
+            vector,
+            status: EmbeddingStatus::Generated,
+            error_message: None,
+        },
+        EmbeddingOutcome::Failed {
+            model,
+            error_message,
+        } => StoredChunkEmbedding {
+            result_rank: chunk.result_rank,
+            chunk_index: chunk.chunk_index,
+            model,
+            dimensions: 0,
+            vector: Vec::new(),
+            status: EmbeddingStatus::Failed,
+            error_message: Some(error_message),
+        },
+    }
 }
 
 fn source_content_from_outcome(
@@ -544,6 +631,7 @@ impl ResearchRepository for NoopResearchRepository {
         _results: &[StoredSearchResult],
         _sources: &[StoredSourceContent],
         _chunks: &[StoredSourceChunk],
+        _embeddings: &[StoredChunkEmbedding],
     ) -> Result<(), RepositoryError> {
         Ok(())
     }
@@ -561,6 +649,38 @@ impl SourceFetcher for NoopSourceFetcher {
     }
 }
 
+struct DeterministicEmbeddingGenerator;
+
+#[async_trait]
+impl EmbeddingGenerator for DeterministicEmbeddingGenerator {
+    async fn embed(&self, chunk: &StoredSourceChunk) -> EmbeddingOutcome {
+        EmbeddingOutcome::Generated {
+            model: "cognis-dev-hash-embedding-v1".to_owned(),
+            vector: deterministic_embedding(&chunk.content),
+        }
+    }
+}
+
+fn deterministic_embedding(content: &str) -> Vec<f32> {
+    const DIMENSIONS: usize = 8;
+    let mut vector = vec![0.0; DIMENSIONS];
+
+    for (index, byte) in content.bytes().enumerate() {
+        let slot = index % DIMENSIONS;
+        vector[slot] += f32::from(byte) / 255.0;
+    }
+
+    let magnitude = vector.iter().map(|value| value * value).sum::<f32>().sqrt();
+
+    if magnitude > 0.0 {
+        for value in &mut vector {
+            *value /= magnitude;
+        }
+    }
+
+    vector
+}
+
 struct PostgresResearchRepository {
     pool: PgPool,
 }
@@ -573,6 +693,7 @@ impl ResearchRepository for PostgresResearchRepository {
         results: &[StoredSearchResult],
         sources: &[StoredSourceContent],
         chunks: &[StoredSourceChunk],
+        embeddings: &[StoredChunkEmbedding],
     ) -> Result<(), RepositoryError> {
         let mut transaction = self.pool.begin().await.map_err(|_| RepositoryError)?;
         let research_request_id: i64 =
@@ -622,18 +743,39 @@ impl ResearchRepository for PostgresResearchRepository {
                     .iter()
                     .filter(|chunk| chunk.result_rank == result.rank)
                 {
-                    sqlx::query(
+                    let source_chunk_id: i64 = sqlx::query_scalar(
                         "INSERT INTO source_chunks \
                         (source_content_id, chunk_index, content, character_count) \
-                        VALUES ($1, $2, $3, $4)",
+                        VALUES ($1, $2, $3, $4) \
+                        RETURNING id",
                     )
                     .bind(source_content_id)
                     .bind(chunk.chunk_index)
                     .bind(&chunk.content)
                     .bind(chunk.character_count)
-                    .execute(&mut *transaction)
+                    .fetch_one(&mut *transaction)
                     .await
                     .map_err(|_| RepositoryError)?;
+
+                    if let Some(embedding) = embeddings.iter().find(|embedding| {
+                        embedding.result_rank == result.rank
+                            && embedding.chunk_index == chunk.chunk_index
+                    }) {
+                        sqlx::query(
+                            "INSERT INTO chunk_embeddings \
+                            (source_chunk_id, model, dimensions, vector, embedding_status, error_message) \
+                            VALUES ($1, $2, $3, $4, $5, $6)",
+                        )
+                        .bind(source_chunk_id)
+                        .bind(&embedding.model)
+                        .bind(embedding.dimensions)
+                        .bind(&embedding.vector)
+                        .bind(embedding.status.as_str())
+                        .bind(&embedding.error_message)
+                        .execute(&mut *transaction)
+                        .await
+                        .map_err(|_| RepositoryError)?;
+                    }
                 }
             }
         }
@@ -656,7 +798,7 @@ fn local_frontend_cors() -> CorsLayer {
 
 #[cfg(test)]
 mod tests {
-    use super::{chunk_text, extract_readable_text, extract_title};
+    use super::{chunk_text, deterministic_embedding, extract_readable_text, extract_title};
 
     #[test]
     fn extracts_title_and_decodes_basic_entities() {
@@ -693,5 +835,18 @@ mod tests {
             chunk_text("Alpha beta gamma delta", 12),
             vec!["Alpha beta".to_owned(), "gamma delta".to_owned()]
         );
+    }
+
+    #[test]
+    fn deterministic_embedding_has_stable_dimensions_and_unit_magnitude() {
+        let embedding = deterministic_embedding("local research");
+        let magnitude = embedding
+            .iter()
+            .map(|value| value * value)
+            .sum::<f32>()
+            .sqrt();
+
+        assert_eq!(embedding.len(), 8);
+        assert!((magnitude - 1.0).abs() < 0.0001);
     }
 }

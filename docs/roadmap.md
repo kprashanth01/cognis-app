@@ -35,7 +35,7 @@
 
 ## Phase 6: Retrieval
 
-- Introduce embeddings.
+- Introduce embeddings. Done.
 - Introduce Qdrant.
 - Retrieve relevant source chunks.
 
