@@ -75,10 +75,11 @@ Implemented:
 - the frontend renders a research question input.
 - the frontend shows whether the backend health endpoint is reachable.
 - the frontend can submit a research question to `POST /research`.
+- the backend can query local SearXNG and return basic search results.
+- the frontend can display returned search result titles, URLs, and snippets.
 
 Not implemented yet:
 
-- search
 - scraping
 - database storage
 - vector retrieval

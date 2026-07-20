@@ -22,8 +22,8 @@
 
 - Create a backend research request endpoint. Done.
 - Submit research questions from the frontend. Done.
-- Introduce SearXNG.
-- Search the web from the backend.
+- Introduce SearXNG. Done.
+- Search the web from the backend. Done.
 - Store search result metadata.
 
 ## Phase 5: Source Extraction

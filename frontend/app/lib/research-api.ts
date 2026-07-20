@@ -1,7 +1,14 @@
+export type SearchResult = {
+  title: string;
+  url: string;
+  snippet: string;
+};
+
 export type ResearchResponse = {
-  status: "accepted";
+  status: "searched";
   question: string;
   message: string;
+  results: SearchResult[];
 };
 
 export type ResearchResult =
