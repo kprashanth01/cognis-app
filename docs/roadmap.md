@@ -31,6 +31,7 @@
 - Fetch pages. Done.
 - Extract readable content. Done.
 - Store source text. Done.
+- Chunk source text. Done.
 
 ## Phase 6: Retrieval
 
