@@ -28,9 +28,9 @@
 
 ## Phase 5: Source Extraction
 
-- Fetch pages.
-- Extract readable content.
-- Store source text.
+- Fetch pages. Done.
+- Extract readable content. Done.
+- Store source text. Done.
 
 ## Phase 6: Retrieval
 
